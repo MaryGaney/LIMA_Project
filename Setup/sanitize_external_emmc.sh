@@ -77,6 +77,32 @@ cp -- "$SCRIPT_DIR/bt_agent.py" "$SCRIPT_DIR/start_bluetooth_hub.sh" \
 chmod +x "$MOUNT_POINT/home/orangepi/Code/gigi/Setup/bt_agent.py" \
     "$MOUNT_POINT/home/orangepi/Code/gigi/Setup/start_bluetooth_hub.sh"
 
+# Install Bluetooth identity and wakeup announcement support from the host repo
+echo "[*] Updating Bluetooth identity and wakeup announcement support..."
+REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+TARGET_REPO="$MOUNT_POINT/home/orangepi/Code/gigi"
+mkdir -p "$TARGET_REPO/src/gigi/hardware" \
+    "$TARGET_REPO/src/gigi/activities/alive_mode" \
+    "$TARGET_REPO/src/gigi/core"
+cp -- "$REPO_DIR/src/gigi/hardware/identity.py" \
+    "$TARGET_REPO/src/gigi/hardware/identity.py"
+cp -- "$REPO_DIR/src/gigi/activities/alive_mode/alive_mode.py" \
+    "$TARGET_REPO/src/gigi/activities/alive_mode/alive_mode.py"
+cp -- "$REPO_DIR/src/gigi/core/daemon.py" \
+    "$TARGET_REPO/src/gigi/core/daemon.py"
+
+# Announce the unique Bluetooth ID on wakeup until the first connection
+rm -f -- "$TARGET_REPO/Resources/config/bt_first_connection_done.json"
+sed -i -E \
+    's/(ANNOUNCE_BT_ID_ON_WAKEUP:[[:space:]]*bool[[:space:]]*=[[:space:]]*)(True|False)/\1True/' \
+    "$TARGET_REPO/src/gigi/activities/alive_mode/alive_mode.py"
+if ! grep -Eq '^[[:space:]]*ANNOUNCE_BT_ID_ON_WAKEUP:[[:space:]]*bool[[:space:]]*=[[:space:]]*True([[:space:]]*(#.*)?)$' \
+    "$TARGET_REPO/src/gigi/activities/alive_mode/alive_mode.py"; then
+    echo "[!] Error: Could not enable ANNOUNCE_BT_ID_ON_WAKEUP in alive_mode.py"
+    umount "$MOUNT_POINT"
+    exit 1
+fi
+
 # Verify bt_agent.py has NoInputNoOutput capability
 echo "[*] Ensuring bt_agent.py uses NoInputNoOutput for Just-Works pairing..."
 if [ -f "$MOUNT_POINT/home/orangepi/Code/gigi/Setup/bt_agent.py" ]; then
@@ -116,9 +142,15 @@ else
     printf 'enabled=0\n' > "$MOUNT_POINT/etc/default/apport"
 fi
 
-# Prevent Bluetooth manager and screensaver autostart
+# Prevent Bluetooth manager and screensaver autostart, and remove stale Xauthority/monitor overrides
 rm -f "$MOUNT_POINT"/etc/xdg/autostart/blueman.desktop \
-      "$MOUNT_POINT"/etc/xdg/autostart/xscreensaver.desktop 2>/dev/null || true
+      "$MOUNT_POINT"/etc/xdg/autostart/xscreensaver.desktop \
+      "$MOUNT_POINT"/home/orangepi/.Xauthority \
+      "$MOUNT_POINT"/root/.Xauthority \
+      "$MOUNT_POINT"/home/orangepi/.config/autostart/display-setup.desktop \
+      "$MOUNT_POINT"/home/orangepi/set_monitor_config.sh \
+      "$MOUNT_POINT"/home/orangepi/.config/xfce4/xfconf/xfce-perchannel-xml/displays.xml \
+      "$MOUNT_POINT"/home/orangepi/.config/monitors.xml 2>/dev/null || true
 
 # Reset saved Bluetooth rfkill state so first boot restores Bluetooth unblocked
 for RFKILL_FILE in "$MOUNT_POINT"/var/lib/systemd/rfkill/*bluetooth*; do

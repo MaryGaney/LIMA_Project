@@ -168,6 +168,66 @@ class TestHardwareSubsystems(unittest.TestCase):
         controller.set_pwm(1, 0, 275)
         controller.set_all_pwm(0, 0)
 
+    def test_daemon_calibration_commands(self):
+        from gigi.core import daemon
+        from unittest.mock import patch
+
+        sent_messages = []
+
+        def fake_send(msg):
+            sent_messages.append(msg)
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_root = Path(td)
+            with patch.object(daemon, "send_to_active_client", side_effect=fake_send), \
+                 patch.object(daemon, "_pause_for_interactive_calibration"), \
+                 patch("gigi.hardware.calibration.PROJECT_ROOT", fake_root):
+                sent_messages.clear()
+                daemon.process_command_line(json.dumps({"command": "calib_get"}))
+                self.assertEqual(len(sent_messages), 1)
+                self.assertEqual(sent_messages[0]["status"], "calib_data")
+                self.assertIn("motors", sent_messages[0])
+                self.assertIn("neck", sent_messages[0]["motors"])
+
+                sent_messages.clear()
+                daemon.process_command_line(json.dumps({
+                    "command": "calib_move",
+                    "channel": 1,
+                    "pwm": 315,
+                    "joint": "neck",
+                }))
+                self.assertEqual(len(sent_messages), 1)
+                self.assertEqual(sent_messages[0]["status"], "calib_moved")
+                self.assertEqual(sent_messages[0]["channel"], 1)
+                self.assertEqual(sent_messages[0]["pwm"], 315)
+
+                sent_messages.clear()
+                daemon.process_command_line(json.dumps({"command": "calib_home"}))
+                self.assertEqual(sent_messages[-1]["status"], "calib_homed")
+
+                sent_messages.clear()
+                daemon.process_command_line(json.dumps({"command": "calib_release"}))
+                self.assertEqual(sent_messages[-1]["status"], "calib_released")
+
+                sent_messages.clear()
+                custom_motors = {
+                    "neck": {"channel": 1, "min": 175, "center": 275, "max": 375, "calibrated": True},
+                    "torso": {"channel": 0, "min": 175, "center": 310, "max": 425, "calibrated": True},
+                    "left_shoulder": {"channel": 7, "min": 200, "center": 325, "max": 375, "calibrated": True},
+                    "right_shoulder": {"channel": 3, "min": 100, "center": 175, "max": 325, "calibrated": True},
+                    "left_elbow": {"channel": 6, "min": 250, "center": 275, "max": 300, "calibrated": True},
+                    "right_elbow": {"channel": 2, "min": 150, "center": 275, "max": 400, "calibrated": True},
+                }
+                daemon.process_command_line(json.dumps({
+                    "command": "calib_save",
+                    "motors": custom_motors,
+                }))
+                self.assertEqual(len(sent_messages), 1)
+                self.assertEqual(sent_messages[0]["status"], "calib_saved")
+                self.assertTrue(sent_messages[0]["calibrated"])
+                self.assertEqual(sent_messages[0]["motors"]["left_shoulder"]["center"], 325)
+                self.assertEqual(sent_messages[0]["motors"]["right_shoulder"]["center"], 175)
+
 
 class TestPerceptionSubsystems(unittest.TestCase):
     """Tests for speaker identification, audio processing, and vision helpers."""
@@ -326,6 +386,10 @@ class TestInteractionSubsystems(unittest.TestCase):
             from gigi.interaction.web.app import app
         except ImportError:
             self.skipTest("flask or flask_cors not installed in local environment")
+
+        import werkzeug
+        if not hasattr(werkzeug, "__version__"):
+            werkzeug.__version__ = "3.0.0"
 
         app.config["TESTING"] = True
         client = app.test_client()

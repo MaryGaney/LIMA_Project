@@ -91,6 +91,22 @@ fi
 rm -f /etc/xdg/autostart/update-notifier.desktop \
       /etc/xdg/autostart/blueman.desktop \
       /etc/xdg/autostart/xscreensaver.desktop || true
+rm -f /home/orangepi/.Xauthority \
+      /root/.Xauthority \
+      /home/orangepi/.config/autostart/display-setup.desktop \
+      /home/orangepi/set_monitor_config.sh \
+      /home/orangepi/.config/xfce4/xfconf/xfce-perchannel-xml/displays.xml \
+      /home/orangepi/.config/monitors.xml || true
+if [ -f /boot/orangepiEnv.txt ]; then
+  if grep -q 'video=HDMI-A-1:' /boot/orangepiEnv.txt 2>/dev/null; then
+    sed -i -E 's/^extraargs=.*video=HDMI-A-1:[^[:space:]]*/extraargs=cma=128M/' /boot/orangepiEnv.txt || true
+  fi
+  if grep -q '^overlays=' /boot/orangepiEnv.txt 2>/dev/null; then
+    sed -i -E 's/^overlays=.*/overlays=i2c1-m4 i2c5-m3/' /boot/orangepiEnv.txt || true
+  else
+    printf '\noverlays=i2c1-m4 i2c5-m3\n' >> /boot/orangepiEnv.txt || true
+  fi
+fi
 for rfkill_file in /var/lib/systemd/rfkill/*bluetooth*; do
   [ -f "$rfkill_file" ] || continue
   printf '0\n' > "$rfkill_file" || true

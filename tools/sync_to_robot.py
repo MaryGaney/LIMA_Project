@@ -1,13 +1,16 @@
+"""Developer utility to sync the local repository to an Orange Pi 5 Pro over SSH/SCP."""
+
 import os
 import subprocess
 import time
 from pathlib import Path
 
-ROBOT_IP = "10.0.0.223"
-ROBOT_USER = "orangepi"
-ROBOT_PASSWORD = "orangepi"
-REMOTE_BASE = "/home/orangepi/Code/gigi"
+ROBOT_IP = os.getenv("ROBOT_IP", "10.0.0.223")
+ROBOT_USER = os.getenv("ROBOT_USER", "orangepi")
+ROBOT_PASSWORD = os.getenv("ROBOT_PASSWORD", "orangepi")
+REMOTE_BASE = os.getenv("REMOTE_BASE", f"/home/{ROBOT_USER}/Code/gigi")
 LOCAL_ROOT = Path(__file__).resolve().parent.parent
+
 
 def run_remote(cmd: str):
     # Try native OpenSSH first
@@ -19,6 +22,7 @@ def run_remote(cmd: str):
         res = subprocess.run(full_cmd, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return res.returncode, res.stdout, res.stderr
 
+
 def copy_file(local_path: Path, remote_path: str):
     cmd = f'scp -o BatchMode=yes -o StrictHostKeyChecking=accept-new "{local_path}" {ROBOT_USER}@{ROBOT_IP}:{remote_path}'
     res = subprocess.run(cmd, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -27,6 +31,7 @@ def copy_file(local_path: Path, remote_path: str):
         res = subprocess.run(cmd, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(f"Copy {local_path.name} -> {remote_path}: {'OK' if res.returncode == 0 else 'FAILED'}")
     return res.returncode == 0
+
 
 def copy_dir(local_dir: Path, remote_dir: str):
     # Ensure remote parent directory exists
@@ -40,6 +45,7 @@ def copy_dir(local_dir: Path, remote_dir: str):
         res = subprocess.run(cmd, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(f"Copy dir {local_dir.name} -> {remote_dir}: {'OK' if res.returncode == 0 else 'FAILED'}")
     return res.returncode == 0
+
 
 def main():
     print(f"[*] Syncing updated modules to physical robot ({ROBOT_IP})...")
@@ -74,16 +80,16 @@ def main():
 
     # 3. Ensure permissions and X11 access for root
     print("[*] Updating X11 authorization and script permissions on robot...")
-    run_remote("echo orangepi | sudo -S cp -f /home/orangepi/.Xauthority /root/.Xauthority")
+    run_remote(f"echo {ROBOT_PASSWORD} | sudo -S cp -f /home/orangepi/.Xauthority /root/.Xauthority")
     run_remote(f"chmod +x {REMOTE_BASE}/Setup/*.sh {REMOTE_BASE}/Setup/*.py")
 
     # 4. Restart gigi-bluetooth.service
     print("[*] Restarting gigi-bluetooth.service on robot...")
-    code, out, err = run_remote("echo orangepi | sudo -S systemctl restart gigi-bluetooth.service")
+    code, out, err = run_remote(f"echo {ROBOT_PASSWORD} | sudo -S systemctl restart gigi-bluetooth.service")
     print(f"Restart service: {'OK' if code == 0 else 'FAILED'} {err.strip()}")
 
     time.sleep(3)
-    code, out, err = run_remote("echo orangepi | sudo -S systemctl is-active gigi-bluetooth.service")
+    code, out, err = run_remote(f"echo {ROBOT_PASSWORD} | sudo -S systemctl is-active gigi-bluetooth.service")
     print(f"Service status: {out.strip()}")
 
     # 5. Verify daemon scans activities
@@ -101,6 +107,7 @@ def main():
     for line in out.splitlines():
         if "ROBOT READY" in line:
             print(f"Robot scan result: {line.strip()}")
+
 
 if __name__ == "__main__":
     main()

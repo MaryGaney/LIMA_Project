@@ -194,7 +194,12 @@ else
 fi
 
 mkdir -p /etc/bluetooth || true
-printf '[General]\nName = %s\nJustWorksRepairing = always\n[Policy]\nAutoEnable=true\n' "$BT_NAME" > /etc/bluetooth/main.conf || true
+DESIRED_MAIN_CONF="$(printf '[General]\nName = %s\nJustWorksRepairing = always\n[Policy]\nAutoEnable=true\n' "$BT_NAME")"
+MAIN_CONF_CHANGED=0
+if [ ! -f /etc/bluetooth/main.conf ] || [ "$(cat /etc/bluetooth/main.conf 2>/dev/null)" != "$DESIRED_MAIN_CONF" ]; then
+  printf '%s\n' "$DESIRED_MAIN_CONF" > /etc/bluetooth/main.conf || true
+  MAIN_CONF_CHANGED=1
+fi
 
 for BT_SETTINGS in /var/lib/bluetooth/*/settings; do
   [ -f "$BT_SETTINGS" ] || continue
@@ -247,6 +252,12 @@ if [ "$BT_WAS_SOFT_BLOCKED" -eq 1 ] ||
     --tosleep 200000 --baudrate 1500000 --patchram "$BT_FIRMWARE" /dev/ttyS9 > /dev/null 2>&1 < /dev/null &
   sleep 6
   systemctl restart bluetooth || true
+  rm -f /run/gigi_bt_jw_unreloaded || true
+  sleep 2
+elif [ "$MAIN_CONF_CHANGED" -eq 1 ]; then
+  echo "[*] Reloading bluetoothd for updated /etc/bluetooth/main.conf..."
+  systemctl restart bluetooth || true
+  rm -f /run/gigi_bt_jw_unreloaded || true
   sleep 2
 fi
 

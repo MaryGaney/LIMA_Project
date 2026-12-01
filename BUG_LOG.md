@@ -343,3 +343,7 @@ This file tracks all bugs encountered and resolved within this project. Each ent
 ### [BUG-261201-01] 2026-12-01 | gigi-mobile-app/App.tsx | scope=ui
 - **Bug**: BT auto-patch only fired on ready (skipping fallback connects), lacked sudo/os.sync, matched commented directives, and hid failures.
 - **Solution**: Triggered patch on any first daemon response via sudo+base64 Python with regex directive parsing, os.sync(), timeout, and Console logging.
+
+### [BUG-261201-02] 2026-12-01 | gigi-mobile-app/App.tsx, Setup/start_bluetooth_hub.sh, tools/bt_ssh.py | scope=ui
+- **Bug**: Web App BT auto-patch failed when bt_ssh was disabled, left bluetoothd unreloaded until reboot, and bt_ssh.py failed with WinError 1238.
+- **Solution**: Auto-enabled temporary bt_ssh before bt_shell patch, added bluetoothd reload banner + hub reload-on-change, pagehide cleanup, and WinError 1238 fallback.
