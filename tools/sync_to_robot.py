@@ -1,4 +1,13 @@
-"""Developer utility to sync the local repository to an Orange Pi 5 Pro over SSH/SCP."""
+"""
+Developer utility: copy this checkout to an Orange Pi 5 Pro over SSH/SCP and restart its daemon.
+
+    python tools/sync_to_robot.py                 # robot at $ROBOT_IP (default 10.0.0.223)
+    python tools/sync_to_robot.py 192.168.1.42    # robot at this address
+
+Find the robot's address on its screen or your router, or try its hostname
+(gigi-<number>, shown as its Bluetooth name) with ".local" on networks that allow it.
+ROBOT_USER, ROBOT_PASSWORD, and REMOTE_BASE can also be set in the environment.
+"""
 
 import os
 import subprocess
@@ -6,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-ROBOT_IP = os.getenv("ROBOT_IP", "10.0.0.223")
+ROBOT_IP = sys.argv[1] if len(sys.argv) > 1 else os.getenv("ROBOT_IP", "10.0.0.223")
 ROBOT_USER = os.getenv("ROBOT_USER", "orangepi")
 ROBOT_PASSWORD = os.getenv("ROBOT_PASSWORD", "orangepi")
 REMOTE_BASE = os.getenv("REMOTE_BASE", f"/home/{ROBOT_USER}/Code/gigi")
@@ -113,7 +122,7 @@ def main():
     # Run as root (like the daemon), since the login user may not be in the "input" group yet.
     code, out, err = run_remote(
         f"cd {REMOTE_BASE} && echo {b64} | base64 -d > /tmp/gigi_pedal_check.py && "
-        f"echo orangepi | sudo -S {py} /tmp/gigi_pedal_check.py")
+        f"echo {ROBOT_PASSWORD} | sudo -S {py} /tmp/gigi_pedal_check.py")
     for line in out.splitlines():
         if line.startswith("PEDAL:"):
             print(f"Foot pedal on robot: {line[6:].strip()}")

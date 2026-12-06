@@ -430,7 +430,12 @@ class Speech:
         self.audio_objects: dict[str, dict[str, Any]] = {}
         self.recorded_audio: dict[Any, dict[str, str]] = {}
         self.keep_record = True
-        if os.path.exists(recorded_speech_filename):
+        self.engine = TTS_MODEL
+        self.voice_settings = load_voice_settings()
+        self._settings_mtime = self._settings_file_mtime()
+        self.voice_tag = voice_tag(self.voice_settings, self.engine)
+        self.recorded_index_path = self._index_path()
+        if os.path.exists(self.recorded_index_path):
             try:
                 with open(self.recorded_index_path, "r", encoding="utf-8") as f:
                     self.recorded_audio = json.load(f)
@@ -695,10 +700,85 @@ class Speech:
         Notes:
             Writes are synchronous and are not atomic or thread-locked.
         """
-        if not os.path.exists(recorded_speech_path):
-            os.makedirs(recorded_speech_path)
-        with open(recorded_speech_filename, "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(self.recorded_index_path), exist_ok=True)
+        with open(self.recorded_index_path, "w", encoding="utf-8") as f:
             json.dump(self.recorded_audio, f)
+
+    # --- Voice settings (engine, voice, rate, pitch) --------------------------
+
+    def _uses_legacy_cache(self) -> bool:
+        """Return whether clips belong in the original per-activity asset cache."""
+        vs = self.voice_settings
+        return self.engine != "piper" and vs["rate"] == 1.0 and vs["pitch_semitones"] == 0.0
+
+    def _index_path(self) -> str:
+        """Return the recording index for the current voice settings."""
+        if self._uses_legacy_cache():
+            return recorded_speech_filename
+        return str(SPEECH_CACHE_DIR / "index.json")
+
+    @staticmethod
+    def _settings_file_mtime() -> float | None:
+        try:
+            return os.path.getmtime(SETTINGS_PATH)
+        except OSError:
+            return None
+
+    def _load_piper(self) -> None:
+        model_path = piper_model_path(self.voice_settings["voice"])
+        print(f"Loading Piper voice {model_path.name} ...")
+        self.model = PiperVoice.load(str(model_path))
+        self._piper_voice_name = self.voice_settings["voice"]
+
+    def refresh_voice_settings(self) -> None:
+        """Re-read voice settings if the file changed; switch cache namespace if needed."""
+        mtime = self._settings_file_mtime()
+        if mtime == self._settings_mtime:
+            return
+        self._settings_mtime = mtime
+        new = load_voice_settings()
+        if new == self.voice_settings:
+            return
+        print(f"[Voice] Settings changed: {new}")
+        old_index = self.recorded_index_path
+        self.voice_settings = new
+        self.voice_tag = voice_tag(new, self.engine)
+        if self.engine == "piper" and new["voice"] != getattr(self, "_piper_voice_name", None):
+            if piper_model_path(new["voice"]).exists():
+                self._load_piper()
+                self.wav_sr = self.model.config.sample_rate
+            else:
+                print(f"[Voice] {new['voice']} is not installed; keeping {self._piper_voice_name}.")
+        self.recorded_index_path = self._index_path()
+        if self.recorded_index_path != old_index:
+            try:
+                with open(self.recorded_index_path, "r", encoding="utf-8") as f:
+                    self.recorded_audio = json.load(f)
+            except Exception:
+                self.recorded_audio = {}
+        self.set_activity(self.activity)
+
+    def _synthesize_piper(self, text: str) -> np.ndarray:
+        vs = self.voice_settings
+        config = SynthesisConfig(length_scale=1.0 / vs["rate"], speaker_id=vs["speaker_id"])
+        chunks = list(self.model.synthesize(text, syn_config=config))
+        if not chunks:
+            return np.zeros(int(self.wav_sr * 0.1), dtype=np.float32)
+        return np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32)
+
+    def _apply_voice_effects(self, wav: np.ndarray) -> np.ndarray:
+        """Pitch shift (all engines) and speed change (engines without native control)."""
+        vs = self.voice_settings
+        try:
+            if vs["pitch_semitones"]:
+                import librosa
+                wav = librosa.effects.pitch_shift(wav, sr=self.wav_sr, n_steps=vs["pitch_semitones"])
+            if self.engine != "piper" and vs["rate"] != 1.0:
+                import librosa
+                wav = librosa.effects.time_stretch(wav, rate=vs["rate"])
+        except Exception as e:
+            print(f"[Voice] Could not apply pitch/rate effects: {e}")
+        return wav.astype(np.float32)
 
     def save_audio_file(self, file: str, data: np.ndarray) -> None:
         """Write PCM-16 audio and optionally apply child-voice pitch modulation.
@@ -828,6 +908,7 @@ class Speech:
                     num_parts += 1
                 wav = audio.numpy()
 
+        wav = self._apply_voice_effects(wav)
         # Duplicate mono synthesis into stereo for the pygame output path.
         stereo_audio = np.column_stack((wav, wav))
 

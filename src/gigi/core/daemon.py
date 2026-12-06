@@ -695,6 +695,21 @@ def scan_files() -> tuple[
     return demos, scripts, zhennan
 
 
+def _mentor_checkins() -> list[dict[str, str]]:
+    """List LIMA check-ins (``Assets/mentor/checkins/*.json``) as runnable targets.
+
+    Returns:
+        ``[{"name": "mentor_checkin_<id>", "title": ...}, ...]``; an empty list
+        if the check-in content cannot be read.
+    """
+    try:
+        from gigi.mentor.content import list_flows
+        return [{"name": f"mentor_checkin_{f['id']}", "title": f["title"]} for f in list_flows()]
+    except Exception as e:
+        print(f"[Daemon] Could not list LIMA check-ins: {e}")
+        return []
+
+
 def find_script(target_name: str) -> tuple[ScriptInfo | None, CommandResponse | None]:
     """Resolve an executable name or saved-plan folder to launch metadata.
 

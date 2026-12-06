@@ -128,14 +128,15 @@ class Face:
 
     def __init__(
         self,
-        character: str = "fuzzy",
+        character: str | None = None,
         full_screen: bool = True,
         activity: str | None = None,
     ) -> None:
         """Initialize assets, graphics resources, and the idle display.
 
         Args:
-            character: Configured character name.
+            character: Configured character name; ``None`` selects
+                ``config.DEFAULT_FACE``.
             full_screen: Select fullscreen or a half-sized window.
             activity: Optional initial activity asset directory.
 
@@ -374,8 +375,15 @@ class Face:
                     )
                     file_name = f"{file_name}_slice_{i}.png"
 
-                    if save:
-                        image = Image.open(f"{image_name}{i:03}.png")
+                    # Re-slice only when the slice is missing or older than
+                    # its source frame, so unchanged assets stay untouched.
+                    source_file = f"{image_name}{i:03}.png"
+                    stale = (
+                        not os.path.exists(file_name)
+                        or os.path.getmtime(source_file) > os.path.getmtime(file_name)
+                    )
+                    if save and stale:
+                        image = Image.open(source_file)
                         width, height = image.size
                         sliced_image = image.crop((
                             0,

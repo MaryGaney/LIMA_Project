@@ -131,7 +131,6 @@ def main() -> None:
     # Disable framework wakeup for uncalibrated motors so initialization does
     # not request homing before a safe reference position has been established.
     gigi = Character(
-        character_name="fuzzy",
         wakeup=calibrated,
         activity="Showcase Alive",
     )

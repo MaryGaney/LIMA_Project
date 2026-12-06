@@ -339,7 +339,7 @@ def play_story_game(gigi_instance: Character | None = None) -> None:
     if gigi_instance is not None:
         gigi = gigi_instance
     else:
-        gigi = Character(character_name="fuzzy", wakeup=True, activity="StoryGame")
+        gigi = Character(wakeup=True, activity="StoryGame")
     time.sleep(2)
 
     try:

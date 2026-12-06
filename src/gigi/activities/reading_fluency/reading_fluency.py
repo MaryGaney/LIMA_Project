@@ -169,7 +169,7 @@ def play_reading_fluency(
     print("====================================================")
 
     # Wakeup initializes the face and brings available movement hardware home.
-    gigi = Character(character_name="fuzzy", wakeup=True, activity="ReadingFluency")
+    gigi = Character(wakeup=True, activity="ReadingFluency")
 
     # --- Per-user persistence ---
 

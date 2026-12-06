@@ -4,6 +4,26 @@ Record every change under **Unreleased**: what changed, why, files touched, how 
 
 ## Unreleased
 
+### Fixed: LIMA changes re-applied on top of upstream's Bluetooth update (2026-12-06)
+
+**Why:** merging upstream's Bluetooth SSH and fleet-updater changes (85b4868, f542f1e) into `main` resolved every conflict in favor of upstream. That dropped LIMA code from 20 shared files and left `main` unable to start: `config.py` used `VIRTUAL_ROBOT` without defining it, and the daemon's LIST reply called a missing `_mentor_checkins()`.
+
+**What:** upstream's code is kept as is (Bluetooth SSH, hotspot, `remote_access.py`, new activities, typed rewrites); these LIMA pieces were restored inside it:
+- `core/config.py`: `VIRTUAL_ROBOT`, `DEFAULT_FACE` (`lima`), push-to-talk settings, movement enabled in virtual mode
+- `core/robot.py`: virtual stand-in imports and console mirrors, default face, no look-at calibration in virtual mode, and the pedal-aware listen timeout (now returns a cancellable handle to match upstream's `timer.cancel()` cleanup)
+- `perception/hearing.py`: push-to-talk pedal hooks in `listen()` and `listen_fluid()` plus the pedal helpers
+- `expression/speech.py`: Piper engine and voice settings (cache namespace, live settings refresh, pitch/rate effects)
+- `expression/face_display.py`: default face and re-slicing only stale sprites; `expression/visemes.py`: default face
+- `core/daemon.py`: `_mentor_checkins()` for `available_mentor_checkins`
+- `cli.py`: help text for `gigi virtual`, `gigi lima`, `gigi lima-user`
+- `tools/sync_to_robot.py`: robot IP as an argument, LIMA docstring, pedal check uses `ROBOT_PASSWORD` (upstream's `ROBOT_USER`/`ROBOT_PASSWORD`/`REMOTE_BASE` variables kept)
+- Activities and `verify_follow_face.py`: no hard-coded `fuzzy` face
+- `virtual/vision.py`: motion-detection state that upstream's `Vision.found` now reads
+
+**Validation:** unit (127 tests pass on Windows, Python 3.12); Ruff F/E9/B on the changed files has no new findings and 9 fewer than the merged `main`; the daemon lists the five LIMA check-ins. Not tested on the Orange Pi, with the pedal, or over Bluetooth.
+
+**Known gaps:** upstream's `tools/bt_fleet_updater.py` / `update_gigis_bt.bat` push upstream's file set and do not copy `Assets/mentor`; use `tools/sync_to_robot.py` for LIMA. CI still runs only the named test modules (not upstream's new `test_dance_activity.py` or `test_reading_fluency.py`).
+
 ### Changed: monthly one-on-ones, Peer Mentor resources and FAQ, major requirements reference (2026-12-02)
 
 **Why:** LLC one-on-ones happen monthly, not weekly. LLC staff supplied the 1:1 question list, Peer Mentor training answers, and resource links.

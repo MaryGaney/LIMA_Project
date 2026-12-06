@@ -79,7 +79,7 @@ class Viseme:
 
     # --- Initialization ---
 
-    def __init__(self, face: Optional[Face] = None, speech: Optional[Speech] = None, character_name: str = "fuzzy"):
+    def __init__(self, face: Optional[Face] = None, speech: Optional[Speech] = None, character_name: str = DEFAULT_FACE):
         """Initialize the engine with injected or default components.
 
         Args:

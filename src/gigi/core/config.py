@@ -67,9 +67,15 @@ BASE_ASSETS_PATH = base_assets_path
 # Platform Runtime & Hardware Acceleration (NPU/RK3588)
 # ============================================================================
 
-# An explicit override takes precedence over the platform heuristic.
-# Without an override, all Linux machines select robot mode, including Linux
-# development hosts; macOS and Windows select host mode.
+# Virtual robot mode (see docs/VIRTUAL_ROBOT.md). When enabled, hearing, speech,
+# vision, and servos are replaced by software stand-ins driven from the Virtual
+# Robot Console, and robot hardware (I2C, NPU) is never opened.
+VIRTUAL_ROBOT: bool = os.environ.get("GIGI_VIRTUAL", "false").lower() in ("true", "1", "yes")
+
+# Virtual mode always selects host mode. Otherwise an explicit override takes
+# precedence over the platform heuristic. Without an override, all Linux
+# machines select robot mode, including Linux development hosts; macOS and
+# Windows select host mode.
 _env_is_robot = os.environ.get("GIGI_IS_ROBOT")
 if VIRTUAL_ROBOT:
     IS_ROBOT = False
@@ -101,11 +107,22 @@ USE_NPU_PRONUNCIATION: bool = os.environ.get(
 
 # Boolean switches controlling which application subsystems are enabled.
 HAS_FACE: bool = True  # Facial presentation.
+# Face character drawn on the robot screen (see expression/face_definitions.py).
+# "lima" is the LIMA peer-mentor face; "fuzzy" is the original Gigi face.
+DEFAULT_FACE: str = os.environ.get("GIGI_FACE", "lima")
 HAS_SPEECH: bool = True  # Spoken output.
 HAS_VISEME: bool = True  # Speech-synchronized mouth shapes.
 HAS_HEARING: bool = True  # Audio input and listening.
+# Push-to-talk foot pedal (perception/push_to_talk.py): auto = use it when plugged in, on, or off.
+PUSH_TO_TALK: str = os.environ.get("GIGI_PUSH_TO_TALK", "auto").lower()
+PUSH_TO_TALK_DEVICE: str = os.environ.get("GIGI_PTT_DEVICE", "")
+# Audio kept after the pedal is released, so the last word is not clipped (seconds).
+PUSH_TO_TALK_RELEASE_TAIL: float = float(os.environ.get("GIGI_PTT_RELEASE_TAIL", "0.4"))
+# Longest single hold before the robot stops recording on its own (seconds).
+PUSH_TO_TALK_MAX_HOLD: float = float(os.environ.get("GIGI_PTT_MAX_HOLD", "120"))
 HAS_VISION: bool = True  # Visual perception.
-HAS_MOVEMENT: bool = IS_ROBOT  # Physical movement; defaults to robot mode only.
+# Physical movement in robot mode; virtual mode uses a software joint model, never servos.
+HAS_MOVEMENT: bool = IS_ROBOT or VIRTUAL_ROBOT
 HAS_CONVERSATION: bool = True  # Conversational interaction.
 
 

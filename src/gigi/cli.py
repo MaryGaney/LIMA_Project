@@ -7,6 +7,9 @@ Commands:
     gigi calibrate    Run the interactive motor calibration wizard.
     gigi web          Start the web-based Activity Planner.
     gigi demo         Run a demonstration of robot capabilities.
+    gigi virtual      Start the Virtual Robot Console (test activities without hardware).
+    gigi lima         Start the LIMA web app (student check-ins + mentor/staff portal).
+    gigi lima-user    Manage LIMA staff accounts.
 
 Usage examples:
     Start the robot service:

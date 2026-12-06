@@ -1241,6 +1241,17 @@ class Hearing:
                     print(f"Error with the speech recognition engine: {e}")
 
         elif HEARING_OPTION == "whisper":
+            pedal = self._active_pedal()
+            if pedal is not None:
+                handled, text = self._listen_push_to_talk(pedal, stop_event)
+                if handled:
+                    if text:
+                        self.texts.append(text)
+                    if stop_event is not None:
+                        stop_event.set()
+                    self._set_face_listening(False)
+                    return
+
             # Session queues are intentionally recreated with the existing
             # unbounded behavior; constructor queues have a bounded capacity.
             self.audio_queue = queue.Queue()
@@ -1418,7 +1429,8 @@ class Hearing:
         with self._buf_lock:
             self._buffer_audio(audio_data)
 
-    def _buffer_audio(self, audio_data):
+    def _buffer_audio(self, audio_data: np.ndarray) -> None:
+        """Buffer one capture block and enqueue VAD-approved chunks (caller holds ``_buf_lock``)."""
         if getattr(self, 'use_rknn', False):
             audio_float = audio_data.astype(np.float32) / 32768.0
             self._raw_buffer.append(audio_float)
@@ -1475,6 +1487,153 @@ class Hearing:
                                     self.audio_queue.put_nowait(audio_float)
                                 except (queue.Empty, queue.Full):
                                     pass
+
+    # --- Push-to-talk pedal ---------------------------------------------------
+
+    def _active_pedal(self) -> Any | None:
+        """Return the push-to-talk pedal if one is connected and working."""
+        pedal = getattr(self, "push_to_talk", None)
+        return pedal if pedal is not None and pedal.available else None
+
+    def _accepting_audio(self) -> bool:
+        """With a pedal, audio counts only while it is held (plus a short tail after release)."""
+        pedal = self._active_pedal()
+        if pedal is None or pedal.pressed:
+            return True
+        released = pedal.last_release_time
+        return released is not None and time.time() - released < self._ptt_tail
+
+    def _set_face_listening(self, active: bool, reading_status: bool = False) -> None:
+        face = getattr(self, 'face', None)
+        if not face:
+            return
+        face.feedback_state = "listening" if active else None
+        if reading_status and hasattr(face, 'set_reading_status'):
+            face.set_reading_status("listening" if active else "idle")
+
+    def _reset_partial_audio(self) -> None:
+        with self._buf_lock:
+            if getattr(self, 'use_rknn', False):
+                self._raw_buffer = []
+            elif getattr(self, 'audio_processor', None) is not None:
+                self.audio_processor.clear_buffer()
+
+    def _flush_partial_audio(self) -> None:
+        """Queue the audio still buffered when the pedal is released, so the last words are kept."""
+        with self._buf_lock:
+            if getattr(self, 'use_rknn', False):
+                if not self._raw_buffer:
+                    return
+                native = np.concatenate(self._raw_buffer)
+                self._raw_buffer = []
+                if len(native) < int(INPUT_SAMPLE_RATE * 0.3):
+                    return
+                native_int16 = np.clip(
+                    np.nan_to_num(native * 32768.0, nan=0.0), -32768, 32767,
+                ).astype(np.int16)
+                audio_int16 = resample_audio(native_int16, INPUT_SAMPLE_RATE, TARGET_SAMPLE_RATE)
+                audio_float = audio_int16.astype(np.float32) / 32768.0
+            elif getattr(self, 'audio_processor', None) is not None:
+                audio_float = self.audio_processor.get_buffered_audio()
+                if audio_float is None or len(audio_float) == 0:
+                    return
+                audio_int16 = np.clip(
+                    np.nan_to_num(audio_float * 32768.0, nan=0.0), -32768, 32767,
+                ).astype(np.int16)
+            else:
+                return
+        if self.contains_speech(audio_int16):
+            self.last_vad_speech_time = time.time()
+            self.audio_queue.put(audio_float)
+
+    def _listen_push_to_talk(
+        self,
+        pedal: Any,
+        stop_event: threading.Event | None = None,
+        check_callback: Callable[[str], bool] | None = None,
+        n_transcripts: int = 1,
+        reading_status: bool = False,
+    ) -> tuple[bool, str]:
+        """Whisper listening gated by the foot pedal.
+
+        Wait (without a silence timeout) until the pedal is pressed, record
+        while it is held, and finish when it is released.
+
+        Returns:
+            ``(handled, text)``. ``handled`` is False only when the pedal
+            disappeared before it was pressed; the caller then listens the
+            normal way.
+        """
+        from gigi.core.config import PUSH_TO_TALK_MAX_HOLD
+
+        def stopped() -> bool:
+            return stop_event is not None and stop_event.is_set()
+
+        self.audio_queue = queue.Queue()
+        self.last_vad_speech_time = None
+        self.last_segment_words = []
+        self._reset_partial_audio()
+        text, chunk_count = "", 0
+
+        stream = self._open_input_stream(self.audio_callback_optimized)
+        if stream is None:
+            print("[Hearing] Failed to initialize microphone. Exiting listen.")
+            return True, ""
+
+        def take(audio_float: np.ndarray) -> bool:
+            nonlocal text, chunk_count
+            self.raw_audio_buffer.append(audio_float)
+            transcription = self.transcribe_with_dedup(audio_float, language="en")
+            if not transcription:
+                return False
+            print(f"Transcription: {transcription}")
+            text += transcription + " "
+            chunk_count += 1
+            if check_callback and chunk_count >= n_transcripts:
+                if check_callback(text.strip()):
+                    return True
+                chunk_count = 0
+            return False
+
+        with stream:
+            # No "listening" ear while waiting: the robot is not using the microphone yet.
+            self._set_face_listening(False, reading_status)
+            print("[Hearing] Waiting for the foot pedal (hold it down to talk)...")
+            if not pedal.wait_for(True, stop_check=stopped):
+                if not pedal.available:
+                    return False, ""
+                return True, ""  # stopped while waiting (activity ended or the caller timed out)
+
+            pressed_at = time.time()
+            self._set_face_listening(True, reading_status)
+            print("[Hearing] Pedal down: listening.")
+            done = False
+            while not stopped():
+                release = pedal.last_release_time
+                if not pedal.pressed and (release is None or time.time() - release >= self._ptt_tail):
+                    break
+                if time.time() - pressed_at > PUSH_TO_TALK_MAX_HOLD:
+                    print(f"[Hearing] Pedal held for over {PUSH_TO_TALK_MAX_HOLD:.0f}s; stopping this turn.")
+                    break
+                try:
+                    audio_float = self.audio_queue.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                if take(audio_float):
+                    done = True
+                    break
+
+        if not done:
+            # The pedal was released: transcribe what is still buffered or queued.
+            self._flush_partial_audio()
+            while not done:
+                try:
+                    audio_float = self.audio_queue.get_nowait()
+                except queue.Empty:
+                    break
+                done = take(audio_float)
+        print("[Hearing] Pedal up: finished listening.")
+        return True, text.strip()
 
     def is_silent(self, audio: np.ndarray) -> bool | np.bool_:
         """Compare mean absolute sample amplitude with SILENCE_THRESHOLD.
@@ -1654,6 +1813,19 @@ class Hearing:
                 return
 
             if HEARING_OPTION == "whisper":
+                pedal = self._active_pedal()
+                if pedal is not None:
+                    handled, text = self._listen_push_to_talk(
+                        pedal, stop_event, check_callback=check_callback,
+                        n_transcripts=n_transcripts, reading_status=True)
+                    if handled:
+                        if text:
+                            self.texts.append(text)
+                        if stop_event is not None:
+                            stop_event.set()
+                        self._set_face_listening(False, reading_status=True)
+                        return
+
                 self.audio_queue = queue.Queue()
                 self.last_vad_speech_time = None
                 start_listen_time = time.time()

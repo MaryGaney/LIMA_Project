@@ -512,7 +512,7 @@ def play_mastermind(gigi_instance: Any = None) -> None:
     if gigi_instance is not None:
         gigi = gigi_instance
     else:
-        gigi = Character(character_name="fuzzy", wakeup=True, activity="Mastermind")
+        gigi = Character(wakeup=True, activity="Mastermind")
 
     try:
         # Guard the service itself rather than assuming a display is installed.

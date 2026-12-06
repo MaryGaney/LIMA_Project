@@ -51,14 +51,14 @@
     "food_pantry": {
       "name": "Crimson Cupboard food pantry",
       "source": "pm_training_26_27",
-      "keywords": ["food pantry", "pantry", "hungry", "afford food", "groceries", "food insecur", "run out of food", "running out of food"],
+      "keywords": ["food pantry", "pantry", "hungry", "afford food", "groceries", "food insecure", "run out of food", "running out of food"],
       "text": "The Crimson Cupboard is IU's food pantry, run by the Student Care and Resource Center. If money for food is tight, that's exactly what it's for."
     },
     "emergency_funding": {
       "name": "Luddy and IU emergency funding",
       "source": "pm_training_26_27",
       "keywords": ["emergency fund", "emergency money", "can't afford", "cannot afford", "rent", "financial", "money problem", "pay for"],
-      "text": "Luddy has an emergency funding form for students, and IU has emergency funding too. Your Peer Mentor or the LLC front desk can help you find the forms."
+      "text": "Luddy has an emergency funding form for students, and IU has emergency funding too. Your Peer Mentor or the LLC Staff can help you find the forms."
     },
     "health": {
       "name": "IU Student Health Center",

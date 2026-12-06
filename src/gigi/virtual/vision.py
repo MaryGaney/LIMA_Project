@@ -99,6 +99,22 @@ class VirtualVision(Vision):
         self.raw_frame = None
         self.frame_lock = threading.Lock()
 
+        # Motion-detection state read by Vision.found and activities. The simulated
+        # room has no motion, so these stay at their "nothing moving" values.
+        self.motion_threshold = 6.0
+        self.motion_pixel_delta = 25
+        self.motion_score = 0.0
+        self.motion_peak = 0.0
+        self.motion_data: Dict[str, Any] = {}
+        self._prev_gray = None
+        self._frame_seq = 0
+        self._last_motion_seq = -1
+        self._last_motion_boxes = []
+        self._motion_warmup_until = 0.0
+        self._motion_warmup_frames = 0
+        self._motion_consecutive = 0
+        self._in_motion_search = 0
+
         self._scene_names: Dict[int, str] = {}
         self._scene: Dict[str, Any] = {"people": []}
         print("Initializing virtual vision (simulated room in the Virtual Robot Console) ...")

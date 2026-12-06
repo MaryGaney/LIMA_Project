@@ -380,7 +380,7 @@ def play_math_quest(gigi_instance: Character | None = None) -> None:
     if gigi_instance is not None:
         gigi = gigi_instance
     else:
-        gigi = Character(character_name="fuzzy", wakeup=True, activity="MathQuest")
+        gigi = Character(wakeup=True, activity="MathQuest")
 
     try:
         # BUG-261009-04: an absent or disabled face must never trigger rendering
