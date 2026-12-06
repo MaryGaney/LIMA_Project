@@ -1,3 +1,47 @@
+"""Define Gigi's English-language collaborative LEGO Ferris wheel activity.
+
+This module supplies a declarative story graph to the scripted-activity layer of
+the Gigi robot framework. ``Monolingual_Ferris`` inherits from ``ScriptGraph``
+and populates its graph with instructions, child-robot dialogue, construction
+steps, and transitions. The ``Script`` engine interprets the graph and dispatches
+actions through ``GigiRobot``; this module does not directly control hardware.
+
+The activity guides children through choosing LEGO figures and collaboratively
+building a Ferris wheel. Children share finder, builder, assistant/holder, and
+checker roles. Nodes can combine speech with motor gestures, facial expressions,
+or instructional images. Listening nodes branch on recognized words, while QR
+detection nodes wait for the children's black-and-white completion cards.
+
+Architecture and dependencies:
+    * ``gigi.activities.scripted.script_graph.ScriptGraph`` provides graph
+      storage, and ``gigi.activities.scripted.engine.Script`` executes it.
+    * ``gigi.core.robot.GigiRobot`` coordinates the configured speech, audio,
+      display, camera/QR, and motor services used by the activity.
+    * ``basic_sequences`` supplies named facial-expression sequences.
+    * The runtime must provide the referenced motor routines, ``laugh.wav``,
+      and images under ``../Assets/Monolingual_Ferris/``. Asset resolution and
+      hardware configuration belong to the framework, not this module.
+
+Design:
+    Node identifiers, action attributes, edge labels, and asset references are
+    retained from the generated story. Ordinary nodes advance through named
+    sequential edges. ``hear`` nodes use response labels such as ``yes``,
+    ``no``, and ``timeout``; their vocabularies are JSON-encoded strings expected
+    by the engine. ``find`` nodes use ``yes`` and ``no`` transitions, commonly
+    looping through a reminder until completion cards are detected. Pauses,
+    timeouts, recognition, and concurrent multimodal execution are handled by
+    the engine.
+
+Running this module directly creates an English-speaking female child character,
+generates speech, checks assets, and starts the activity. The optional
+``--offset`` argument selects ``Node_<offset>`` instead of ``start``.
+
+Example:
+    Run from an environment configured for the Gigi framework::
+
+        python -m gigi.activities.scripted.ferris --offset 35
+"""
+
 import json
 import sys
 import argparse
@@ -7,17 +51,96 @@ from gigi.expression.face_definitions import basic_sequences
 from gigi.activities.scripted.engine import Script
 from gigi.activities.scripted.script_graph import ScriptGraph
 
-# Auto-generated file
+
+# --- Activity metadata ---
+# Auto-generated story identity; retain these names for framework discovery.
 # Name: Monolingual_Ferris
 # Character: female Child
-activity_name = 'Monolingual_Ferris'
-class Monolingual_Ferris(ScriptGraph) :
-    def __init__(self):
+activity_name: str = 'Monolingual_Ferris'
+
+
+# --- Story graph definition ---
+class Monolingual_Ferris(ScriptGraph):
+    """Describe the collaborative, English-language Ferris wheel story.
+
+    The graph introduces Gigi, invites children to choose LEGO figures, and
+    leads them through shared construction tasks. Speech, gestures, expressions,
+    audio, and images are represented as node attributes rather than executed
+    during graph construction.
+
+    QR-card checkpoints and spoken responses determine which outgoing edge the
+    execution engine follows. Most incomplete construction checkpoints return
+    to detection after a reminder, allowing children additional time.
+
+    Attributes:
+        graph: Graph supplied by ``ScriptGraph`` and populated by
+            ``init_graph`` with action nodes and labeled transitions.
+
+    Example:
+        Construct the story before passing it to the execution engine::
+
+            story = Monolingual_Ferris()
+            story.init_graph()
+            script = Script(graph=story, character=robot)
+            script.run(start_node='start')
+    """
+
+    def __init__(self) -> None:
+        """Initialize the inherited graph container.
+
+        Story population remains an explicit ``init_graph`` call, preserving
+        the framework's existing construction lifecycle.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            Exception: Errors from ``ScriptGraph`` initialization propagate
+                unchanged.
+        """
         super().__init__()
 
-    def init_graph(self):
+    def init_graph(self) -> None:
+        """Populate the graph with the original story nodes and transitions.
 
+        Action types identify the services the engine should invoke: ``speak``,
+        ``hear``, ``move``, ``face``, ``show``, ``audio``, and ``find``. A node
+        may request several actions, such as speaking while displaying an
+        instruction image or performing a gesture.
 
+        Sequential edge labels retain their generated identifiers. Conditional
+        labels match listening or QR-detection outcomes. QR nodes request the
+        four configured child-card identifiers with a 60-second timeout;
+        reminder transitions preserve the story's original retry behavior.
+
+        This method only adds graph data. It does not perform recognition,
+        resolve assets, or communicate with robot hardware. The final edge
+        retains ``Node_149`` as its destination without assigning additional
+        action attributes to that node.
+
+        Args:
+            None.
+
+        Returns:
+            None. The inherited ``graph`` is populated in place.
+
+        Raises:
+            KeyError: If a referenced facial sequence is unavailable in
+                ``basic_sequences``.
+            Exception: Graph-backend errors propagate unchanged.
+
+        Example:
+            Populate a newly constructed story::
+
+                story = Monolingual_Ferris()
+                story.init_graph()
+        """
+        # --- Welcome, movement, and LEGO figure selection ---
+        # The start marker introduces the character. Action lists let the
+        # engine coordinate speech with the requested gesture or expression.
         self.graph.add_node('start', type=['character'])
         self.graph.add_edge('start', 'Node_2', label='start_2')
         self.graph.add_node('Node_2', type=['speak', 'move'], text='Hello friends! I`m Gigi the robot!', motors='wave_hello')
@@ -42,6 +165,9 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_edge('Node_11', 'Node_12', label='Node_11_12')
         self.graph.add_node('Node_12', type=['speak'], text='Show your figure to your friends. When you are done, raise the black and white card you have in front of you.')
         self.graph.add_edge('Node_12', 'Node_13', label='Node_12_13')
+
+        # A negative QR result follows a reminder and returns to detection;
+        # a positive result advances to discussion of the chosen figures.
         self.graph.add_node('Node_13', type=['find'], what='qr', timeout=60, data=['child number 1', 'child number 2', 'child number 3', 'child number 4'])
         self.graph.add_node('Node_14', type=['speak'], text='I see you are having fun. Let me know when you are done by raising the card.')
         self.graph.add_edge('Node_13', 'Node_14', label='no')
@@ -55,6 +181,10 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_edge('Node_17', 'Node_18', label='Node_17_18')
         self.graph.add_node('Node_18', type=['speak'], text='Now, we`re ready to start!')
         self.graph.add_edge('Node_18', 'Node_19', label='Node_18_19')
+
+        # --- Ferris wheel introduction and readiness dialogue ---
+        # Recognition vocabularies remain JSON strings for engine compatibility.
+        # Branches enter the original sequential dialogue at different points.
         self.graph.add_node('Node_19', type=['speak'], text='Today we`re going to build a Ferris wheel. Do you know what a Ferris wheel is?')
         self.graph.add_edge('Node_19', 'Node_20', label='Node_19_20')
         self.graph.add_node('Node_20', type=['hear'], words='["yes", "no", "[unk]"]')
@@ -90,6 +220,9 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_node('Node_34', type=['speak'], text='Excellent!')
         self.graph.add_edge('Node_32', 'Node_34', label='timeout')
         self.graph.add_edge('Node_34', 'Node_35', label='Node_34_35')
+
+        # --- Controller and base: introduce collaborative roles ---
+        # Image paths are declarative asset references resolved by the runtime.
         self.graph.add_node('Node_35', type=['speak', 'show'], text='Who wants to be the finder in this step? Can you find the yellow controller block and four green pins?', image='../Assets/Monolingual_Ferris/ferris_step_01.png')
         self.graph.add_edge('Node_35', 'Node_36', label='Node_35_36')
         self.graph.add_node('Node_36', type=['speak', 'show'], text='When you are done, raise your card.', image='../Assets/Monolingual_Ferris/ferris_step_01.png')
@@ -113,11 +246,16 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_node('Node_45', type=['speak', 'show'], text='Not quite done? I will wait.', image='../Assets/Monolingual_Ferris/ferris_step_02.png')
         self.graph.add_edge('Node_44', 'Node_45', label='no')
         self.graph.add_edge('Node_45', 'Node_44', label='Node_45_44')
+
+        # Preserve the generated checker node and its outgoing edge. The
+        # original positive checkpoint transition goes directly to Node_47.
         self.graph.add_node('Node_46', type=['speak', 'show'], text='Finally, we need a checker. Is what you built the same as in this picture?', image='../Assets/Monolingual_Ferris/ferris_step_02.png')
         self.graph.add_edge('Node_46', 'Node_47', label='Node_46_47')
         self.graph.add_node('Node_47', type=['speak'], text='Excellent teamwork! Isn`t it great to work together?')
         self.graph.add_edge('Node_44', 'Node_47', label='yes')
         self.graph.add_edge('Node_47', 'Node_48', label='Node_47_48')
+
+        # --- First tower and counting dialogue ---
         self.graph.add_node('Node_48', type=['speak'], text='This tower is very important. It is 3 blocks high!')
         self.graph.add_edge('Node_48', 'Node_49', label='Node_48_49')
         self.graph.add_node('Node_49', type=['speak'], text='Let`s count to three!', pause={'after': 5})
@@ -150,6 +288,8 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_node('Node_61', type=['speak'], text='Excellent teamwork!')
         self.graph.add_edge('Node_59', 'Node_61', label='yes')
         self.graph.add_edge('Node_61', 'Node_62', label='Node_61_62')
+
+        # --- Second tower: rotate roles and check construction ---
         self.graph.add_node('Node_62', type=['speak'], text='Time to add the second tower!')
         self.graph.add_edge('Node_62', 'Node_63', label='Node_62_63')
         self.graph.add_node('Node_63', type=['speak'], text='What parts do we need to build the tower? Who wants to be the finder?', pause={'after': 3})
@@ -171,6 +311,8 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_node('Node_71', type=['speak'], text='The second tower is ready! Great job.')
         self.graph.add_edge('Node_69', 'Node_71', label='yes')
         self.graph.add_edge('Node_71', 'Node_72', label='Node_71_72')
+
+        # --- Light assembly and attachment ---
         self.graph.add_node('Node_72', type=['speak'], text='Who wants to be the finder now? What pieces do we need to build the light? Take a look!')
         self.graph.add_edge('Node_72', 'Node_73', label='Node_72_73')
         self.graph.add_node('Node_73', type=['speak'], text='Do we have everything we need?')
@@ -186,6 +328,9 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_node('Node_78', type=['speak', 'show'], text='Time to check! Does the light look like in the picture? Raise your cards if you think it`s correct.', image='../Assets/Monolingual_Ferris/ferris_step_09.png')
         self.graph.add_edge('Node_78', 'Node_79', label='Node_78_79')
         self.graph.add_node('Node_79', type=['find'], what='qr', timeout=60, data=['child number 1', 'child number 2', 'child number 3', 'child number 4'])
+
+        # Unlike the retry checkpoints, this original negative branch gives
+        # corrective encouragement and then rejoins the positive branch.
         self.graph.add_node('Node_80', type=['speak'], text='oh uh! Let`s check again! Is there a mistake? Who can help fix it?')
         self.graph.add_edge('Node_79', 'Node_80', label='no')
         self.graph.add_edge('Node_80', 'Node_81', label='Node_80_81')
@@ -205,6 +350,10 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_node('Node_87', type=['speak'], text='That was great teamwork!')
         self.graph.add_edge('Node_85', 'Node_87', label='yes')
         self.graph.add_edge('Node_87', 'Node_88', label='Node_87_88')
+
+        # --- Motor preparation and tower attachment ---
+        # These instructions concern the LEGO motor; robot gestures remain
+        # separate named routines carried by the graph's "motors" attributes.
         self.graph.add_node('Node_88', type=['speak'], text='Now let`s find the motor and attach the green pins to it!  Who wants to be the finder now? Raise your card!', pause={'after': 3})
         self.graph.add_edge('Node_88', 'Node_89', label='Node_88_89')
         self.graph.add_node('Node_89', type=['speak'], text='Oh! Two friends want to be finders. I love it when we collaborate! You can work together to find all the pieces we need to build the motor!')
@@ -224,6 +373,8 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_node('Node_96', type=['speak'], text='That was great teamwork!')
         self.graph.add_edge('Node_94', 'Node_96', label='yes')
         self.graph.add_edge('Node_96', 'Node_97', label='Node_96_97')
+
+        # --- Stairs and discussion of favorite colors ---
         self.graph.add_node('Node_97', type=['speak'], text='The wheel is really coming together! Now, your figures need a way to reach  the ferris wheel. Who has an idea? Tell your friends!!', pause={'after': 5})
         self.graph.add_edge('Node_97', 'Node_98', label='Node_97_98')
         self.graph.add_node('Node_98', type=['speak'], text='How about building stairs?', pause={'after': 2})
@@ -255,6 +406,9 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_node('Node_110', type=['speak'], text='That`s okay. What color do you like best?')
         self.graph.add_edge('Node_107', 'Node_110', label='timeout')
         self.graph.add_edge('Node_110', 'Node_111', label='Node_110_111')
+
+        # Each color outcome enters the existing response chain at its matching
+        # node. Keep the chain intact rather than collapsing repeated speech.
         self.graph.add_node('Node_111', type=['hear'], words='["yellow", "red", "green", "gray", "black", "white", "pink", "purple", "brown", "[unk]"]')
         self.graph.add_node('Node_112', type=['speak'], text='I like those too!')
         self.graph.add_edge('Node_111', 'Node_112', label='yellow')
@@ -286,6 +440,10 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_node('Node_121', type=['speak'], text='I love those colors.')
         self.graph.add_edge('Node_111', 'Node_121', label='timeout')
         self.graph.add_edge('Node_121', 'Node_122', label='Node_121_122')
+
+        # --- Axle preparation and X-shaped wheel arms ---
+        # Engine-managed pauses give children time to manipulate LEGO pieces;
+        # they do not block graph construction.
         self.graph.add_node('Node_122', type=['speak', 'show'], text='Okay, now, find the rod and put it in the motor. That will make the ferris wheel turn.', image='../Assets/Monolingual_Ferris/ferris_step_15.png', pause={'after': 15})
         self.graph.add_edge('Node_122', 'Node_123', label='Node_122_123')
         self.graph.add_node('Node_123', type=['speak'], text='Can you make your hands spin like a wheel?', pause={'after': 5})
@@ -309,6 +467,8 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_node('Node_132', type=['speak'], text='We have an X! ! What a super team!')
         self.graph.add_edge('Node_130', 'Node_132', label='yes')
         self.graph.add_edge('Node_132', 'Node_133', label='Node_132_133')
+
+        # --- Complete the wheel and build four seats ---
         self.graph.add_node('Node_133', type=['speak'], text='Now let`s complete the ferris wheel!')
         self.graph.add_edge('Node_133', 'Node_134', label='Node_133_134')
         self.graph.add_node('Node_134', type=['speak'], text='Let`s look at the instructions together? What is the part we need for this step? Everyone can look together now! Choose who builds this step! Builder, raise your card when you`re done!')
@@ -332,6 +492,8 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_node('Node_143', type=['speak'], text='You have the wheel! What a great team!')
         self.graph.add_edge('Node_141', 'Node_143', label='yes')
         self.graph.add_edge('Node_143', 'Node_144', label='Node_143_144')
+
+        # --- Final mounting, spin test, and celebration ---
         self.graph.add_node('Node_144', type=['speak', 'show'], text='Finally, we are ready to put the wheel on the axle. Who will be the builder now?  And who can be the holder? Gently slide the wheel onto the axle. Be very careful!. One of you can hold the axle, while the other pushes the wheel.', image='../Assets/Monolingual_Ferris/ferris_step_23.png', pause={'after': 10})
         self.graph.add_edge('Node_144', 'Node_145', label='Node_144_145')
         self.graph.add_node('Node_145', type=['speak'], text='Now, Lets test it!  If it spins nicely, raise your card.')
@@ -342,23 +504,34 @@ class Monolingual_Ferris(ScriptGraph) :
         self.graph.add_edge('Node_147', 'Node_146', label='Node_147_146')
         self.graph.add_node('Node_148', type=['speak', 'move'], text='You did it! Our Ferris Wheel is standing tall and spinning around! You built it together. high five your friend and give a big smile!', motors='clap')
         self.graph.add_edge('Node_146', 'Node_148', label='yes')
+
+        # Preserve the original final destination and its lack of explicit
+        # action attributes; end-of-graph handling belongs to the framework.
         self.graph.add_edge('Node_148', 'Node_149', label='Node_148_149')
 
 
+# --- Command-line execution ---
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='Run Monolingual_Ferris script.')
     parser.add_argument('--offset', type=str, help='Offset from a specific node')
     args = parser.parse_args()
+
+    # Preserve the CLI contract: an offset is a node suffix, not a full ID.
     if not args.offset:
         start_node = 'start'
     else:
         start_node = f"Node_{args.offset}"
+
     sg = Monolingual_Ferris()
     sg.init_graph()
 
+    # Robot/service initialization is restricted to direct execution so that
+    # importing the story definition does not instantiate hardware services.
     fuzzy = Character(child=True, gender='female', activity='Monolingual_Ferris', languages=['en'])
     script = Script(graph=sg, character=fuzzy)
+
+    # Retain preparation order: generate speech, check referenced assets, then
+    # let the engine execute the graph from the selected entry point.
     script.generateAllSpeech()
     script.check_assets()
     script.run(start_node=start_node)
-

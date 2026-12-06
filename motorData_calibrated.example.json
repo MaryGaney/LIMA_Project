@@ -1,14 +1,14 @@
 {
     "system_calibrated": false,
     "neck": {
-        "channel": 0,
+        "channel": 1,
         "min": 290,
         "max": 310,
         "center": 300,
         "calibrated": false
     },
     "torso": {
-        "channel": 1,
+        "channel": 0,
         "min": 290,
         "max": 310,
         "center": 300,
@@ -29,14 +29,14 @@
         "calibrated": false
     },
     "left_elbow": {
-        "channel": 14,
+        "channel": 15,
         "min": 290,
         "max": 310,
         "center": 300,
         "calibrated": false
     },
     "right_elbow": {
-        "channel": 15,
+        "channel": 14,
         "min": 290,
         "max": 310,
         "center": 300,

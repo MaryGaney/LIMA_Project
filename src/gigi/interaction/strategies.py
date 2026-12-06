@@ -1,21 +1,137 @@
+"""Pedagogical and socio-emotional strategies for robot tutoring prompts.
+
+This module provides a declarative catalog of strategies that an interaction
+controller can use to guide a social robot's responses. Strategies support
+curiosity, exploration, creativity, critical thinking, growth mindset,
+perseverance, public speaking, and collaboration. Each entry connects an
+interaction context to suggested verbal and nonverbal behaviors.
+
+``Strategy`` stores the metadata for one tutoring strategy. ``StrategyCatalog``
+provides the built-in entries, identifier-based lookup, and human-readable
+prompt generation. Prompt generation can include all entries or randomly
+select one entry from each group of similar triggers to reduce redundancy.
+
+The module depends only on the Python standard library. It does not access
+robot hardware, invoke a language model, or execute actions. Nonverbal labels
+such as ``"[nod]"`` are descriptive prompt cues; interpreting them and mapping
+them to supported robot behaviors is the responsibility of the surrounding
+interaction framework.
+
+Catalog data remains mutable and lookup is performed against the current list.
+Formatting preserves the supplied strategy order. Randomized selection uses
+Python's shared pseudorandom generator and is not a task-state-aware policy:
+the interaction controller or downstream model must still decide which
+strategy is appropriate for the current context.
+
+Example:
+    >>> catalog = StrategyCatalog()
+    >>> strategy = catalog.get_strategy_by_id("model_positive_self_belief")
+    >>> strategy.name
+    'Demonstrate Positive Self-Belief'
+    >>> prompt = catalog.get_randomized_catalog_string()
+    >>> prompt.startswith("Strategy Catalog:\\n")
+    True
+"""
+
 from dataclasses import dataclass
-from typing import List
+from typing import List, Optional
+
+
+# --- Strategy Data Model ---
+
 
 @dataclass
 class Strategy:
+    """Describe one pedagogical or socio-emotional tutoring strategy.
+
+    The dataclass is a passive record: it neither validates its values nor
+    executes the suggested actions. Text and behavior lists are intended for
+    use as language-model cues or for interpretation by an interaction
+    controller.
+
+    Args:
+        id: Stable identifier used to retrieve the strategy.
+        name: Human-readable title.
+        trigger: Description of the interaction context in which the strategy
+            is appropriate.
+        target_soft_skills: Skills the strategy is intended to support.
+        robot_actions: Description of the robot's intended tutoring behavior.
+        example_behaviors: Illustrative utterances or behavior descriptions,
+            rather than commands that this module executes.
+        non_verbal_actions: Optional descriptive gesture or expression labels.
+            Defaults to None; an empty list also formats as ``"N/A"``.
+        trigger_group: Optional label grouping strategies with similar
+            triggers. Randomized prompt generation selects one strategy per
+            nonempty group. Defaults to None.
+
+    Attributes:
+        id (str): Strategy identifier.
+        name (str): Display title.
+        trigger (str): Applicable interaction context.
+        target_soft_skills (List[str]): Supported skills.
+        robot_actions (str): Suggested tutoring actions.
+        example_behaviors (List[str]): Example utterances and behaviors.
+        non_verbal_actions (Optional[List[str]]): Optional nonverbal cues.
+        trigger_group (Optional[str]): Optional sampling-group label.
+
+    Example:
+        >>> strategy = Strategy(
+        ...     id="encourage_retry",
+        ...     name="Encourage Another Attempt",
+        ...     trigger="After an unsuccessful attempt.",
+        ...     target_soft_skills=["Growth Mindset"],
+        ...     robot_actions="Encourage persistence.",
+        ...     example_behaviors=["Let's try again!"],
+        ... )
+        >>> strategy.non_verbal_actions is None
+        True
+    """
+
     id: str
     name: str
     trigger: str
     target_soft_skills: List[str]
     robot_actions: str
     example_behaviors: List[str]
-    non_verbal_actions: List[str] = None
-    trigger_group: str = None
+    non_verbal_actions: Optional[List[str]] = None
+    trigger_group: Optional[str] = None
+
+
+# --- Built-In Catalog and Public API ---
+
 
 class StrategyCatalog:
-    def __init__(self):
-        self.strategies = [
+    """Manage tutoring strategies and render them as prompt-ready text.
 
+    The built-in catalog combines robot modeling, creative scaffolding,
+    inquiry, effort-oriented encouragement, and peer reflection. Each
+    instance creates its own strategy records and lists.
+
+    Strategies with a shared nonempty ``trigger_group`` are alternatives for
+    randomized prompt generation. Ungrouped strategies are always included.
+    Group labels are sampling metadata, not automatic trigger detectors.
+
+    Attributes:
+        strategies (List[Strategy]): Mutable catalog in declaration order.
+            Accessors return the existing records rather than defensive
+            copies, preserving the catalog's editing contract.
+
+    Example:
+        >>> catalog = StrategyCatalog()
+        >>> catalog.get_strategy_by_id("unknown") is None
+        True
+        >>> "Target Skills:" in catalog.to_string()
+        True
+    """
+
+    def __init__(self) -> None:
+        """Initialize the built-in pedagogical and socio-emotional catalog.
+
+        Each call constructs fresh strategy records and behavior lists.
+        Group labels identify alternatives for selected interaction contexts;
+        entries without a group remain available in every randomized prompt.
+        """
+        self.strategies: List[Strategy] = [
             Strategy(
                 id="express_enthusiasm_for_learning",
                 name="Express Positive Attitude and Enthusiasm",
@@ -319,46 +435,133 @@ class StrategyCatalog:
             )
         ]
 
-
     def get_all_strategies(self) -> List[Strategy]:
+        """Return the live catalog list in declaration order.
+
+        Returns:
+            The underlying list, not a copy. Changes to this list or its
+            strategy records affect subsequent lookups and prompt generation.
+        """
         return self.strategies
 
     def get_strategy_by_id(self, strategy_id: str) -> Strategy:
+        """Find the first strategy whose identifier exactly matches the input.
+
+        Args:
+            strategy_id: Identifier to match without case normalization.
+
+        Returns:
+            The existing strategy record, or None if no match exists.
+            The historical return annotation is retained for compatibility;
+            callers must handle the missing-strategy case.
+
+        Example:
+            >>> catalog = StrategyCatalog()
+            >>> catalog.get_strategy_by_id("missing") is None
+            True
+        """
+        # Search the live list so caller edits are reflected immediately.
+        # If identifiers are duplicated, the first matching record wins.
         for strategy in self.strategies:
             if strategy.id == strategy_id:
                 return strategy
         return None
 
     def to_string(self) -> str:
-        """Returns a string representation of the catalog for LLM cues."""
+        """Render all current strategies as language-model prompt cues.
+
+        Returns:
+            Catalog text in the current list order, beginning with
+            ``"Strategy Catalog:\\n"``. An empty catalog returns only that
+            header.
+
+        Raises:
+            TypeError: If a caller-supplied skill, example, or nonverbal list
+                contains non-string elements or is otherwise not joinable.
+        """
         return self._format_strategies(self.strategies)
 
     def get_randomized_catalog_string(self) -> str:
-        """
-        Returns a string representation of the catalog where only one 
-        strategy from each similar trigger group is selected randomly.
+        """Render ungrouped strategies and one random member of each group.
+
+        All strategies with a falsey ``trigger_group`` are included in their
+        current relative order. One member is then sampled uniformly from
+        each nonempty group, with groups visited in first-encounter order.
+        The resulting list is neither shuffled nor sorted.
+
+        Sampling uses the standard-library ``random`` module's shared state.
+        The method does not seed it or modify the catalog. Repeated calls may
+        produce different prompts but are not guaranteed to do so.
+
+        Returns:
+            Formatted text for the selected entries. An empty catalog returns
+            only ``"Strategy Catalog:\\n"``.
+
+        Raises:
+            TypeError: If a nonempty trigger-group value is unhashable, or
+                selected entries contain lists that cannot be joined as text.
+
+        Example:
+            >>> catalog = StrategyCatalog()
+            >>> prompt = catalog.get_randomized_catalog_string()
+            >>> "ID: model_positive_self_belief" in prompt
+            True
         """
         import random
         from collections import defaultdict
 
-        grouped = defaultdict(list)
-        ungrouped = []
+        grouped: defaultdict[str, List[Strategy]] = defaultdict(list)
+        ungrouped: List[Strategy] = []
 
+        # Separate always-included entries from interchangeable trigger
+        # alternatives. Groups only arise when a member is appended, so each
+        # group passed to random.choice is nonempty.
         for s in self.strategies:
             if s.trigger_group:
                 grouped[s.trigger_group].append(s)
             else:
                 ungrouped.append(s)
 
+        # Build a separate selection list to avoid changing catalog order.
+        # Dictionary insertion order preserves the first appearance of groups.
         selected_strategies = ungrouped.copy()
         for group_name, members in grouped.items():
             selected_strategies.append(random.choice(members))
-        
-        # Sort by original ID or keep stable order if preferred, but random selection is the goal
+
         return self._format_strategies(selected_strategies)
 
+    # --- Internal Prompt Formatting ---
+
     def _format_strategies(self, strategies: List[Strategy]) -> str:
+        """Serialize strategy records into the catalog's existing text format.
+
+        Args:
+            strategies: Records to render, in the desired output order.
+
+        Returns:
+            A header followed by labeled strategy blocks separated by blank
+            lines. Skills and nonverbal cues are comma-separated; examples
+            are semicolon-separated. Missing or empty nonverbal cues render
+            as ``"N/A"``. An empty input produces only the header.
+
+        Raises:
+            TypeError: If skill, example, or nonverbal values are not
+                iterables of strings suitable for ``str.join``.
+
+        Notes:
+            Text is preserved as authored, including participant placeholders
+            and gesture labels. Trigger groups are used for selection and are
+            not included in the rendered prompt.
+        """
         catalog_str = "Strategy Catalog:\n"
         for s in strategies:
-            catalog_str += f"- ID: {s.id}\n  Name: {s.name}\n  Trigger: {s.trigger}\n  Target Skills: {', '.join(s.target_soft_skills)}\n  Actions: {s.robot_actions}\n  Non-Verbal Options: {', '.join(s.non_verbal_actions) if s.non_verbal_actions else 'N/A'}\n  Examples: {'; '.join(s.example_behaviors)}\n\n"
+            catalog_str += (
+                f"- ID: {s.id}\n"
+                f"  Name: {s.name}\n"
+                f"  Trigger: {s.trigger}\n"
+                f"  Target Skills: {', '.join(s.target_soft_skills)}\n"
+                f"  Actions: {s.robot_actions}\n"
+                f"  Non-Verbal Options: {', '.join(s.non_verbal_actions) if s.non_verbal_actions else 'N/A'}\n"
+                f"  Examples: {'; '.join(s.example_behaviors)}\n\n"
+            )
         return catalog_str

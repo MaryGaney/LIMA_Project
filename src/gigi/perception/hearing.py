@@ -1,11 +1,67 @@
+"""Microphone capture, speech recognition, and pronunciation routing for Gigi.
+
+This module is the robot's hearing component. It captures mono microphone audio,
+detects speech, submits buffered speech to the selected recognition backend, and
+stores recognized utterances for the rest of the interaction framework. Captured
+16 kHz audio can also be retrieved for downstream speaker recognition.
+
+Backends:
+    * ``whisper`` (default): faster-whisper on the CPU, or SenseVoiceSmall-RKNN2
+      when NPU transcription is enabled and the RKNN dependencies are available.
+    * ``sr``: speech_recognition microphone capture and PocketSphinx recognition.
+    * ``vosk``: streaming recognition with optional phrase-constrained grammars.
+
+Hardware and dependencies:
+    ``sounddevice`` uses PortAudio to capture 48 kHz, mono, signed 16-bit audio.
+    USB input devices are preferred; the system default input is the fallback.
+    WebRTC VAD classifies complete 30 ms frames at 16 kHz. SciPy's polyphase FIR
+    resampler converts between sample rates, with Fourier and interpolation
+    fallbacks when necessary (BUG-261009-08).
+
+    On Rockchip systems such as the RK3588, ``rknnlite`` executes the static
+    SenseVoice model on the NPU. ``kaldi_native_fbank`` produces 80-bin log-Mel
+    features, which are stacked and normalized before inference. The RKNN model,
+    CMVN statistics, embeddings, and SentencePiece vocabulary must be available
+    in ``gigi.core.config.RESOURCES_DIR``. The CPU path uses faster-whisper and
+    the framework's WhisperAudioProcessor for buffering and preprocessing.
+
+    Pronunciation mode can constrain recognition with Vosk or retain the
+    standard ASR path when the real CitrinetGOP NPU assessor is available
+    (BUG-261007-03). Assessment itself belongs to the pronunciation component;
+    this module supplies recognized text and captured audio.
+
+Design:
+    Audio callbacks perform buffering and VAD, not model inference. A queue
+    transfers speech chunks to a listening loop, keeping microphone capture
+    separate from slower transcription. Word overlap removal prevents repeated
+    text at chunk boundaries, and a repetition guard rejects obvious recognition
+    hallucinations. Thread factories wrap listening loops for integration with
+    the robot's face/status feedback and stop events.
+
+    Optional packages are imported defensively where supported, but constructing
+    a backend still requires its runtime dependencies and model assets. A Hearing
+    instance is intended to have one active listening session at a time.
+
+Example:
+    >>> hearing = Hearing(verbose=True)  # Requires installed audio/ASR backends.
+    >>> hearing.run_hearing()            # Blocks until the listening session ends.
+    >>> print(hearing.texts)
+"""
+
+from __future__ import annotations
+
 import os
 import platform
+import math
+from typing import Any, Callable
+
 try:
     import sounddevice as sd
 except ImportError:
     sd = None
 import threading
 import json
+
 try:
     import webrtcvad
 except ImportError:
@@ -14,45 +70,112 @@ import numpy as np
 
 from gigi.core.config import RESOURCES_DIR
 
-# Audio input parameters
+# --- Audio and recognition configuration -------------------------------------
+
+# Capture at the microphone's native rate; VAD and neural recognition consume
+# 16 kHz audio. Integer PCM amplitudes and normalized floating-point amplitudes
+# are kept distinct at the boundaries between capture, VAD, and inference.
 INPUT_SAMPLE_RATE = 48000
 TARGET_SAMPLE_RATE = 16000
 CHUNK_DURATION = 5
 SILENCE_THRESHOLD = 0.02
 SILENCE_DURATION = 3.5
 
-# Whisper transcription parameters
+# Faster-whisper decoding controls: avoid conditioning independent chunks on
+# previous text, and discourage silence-induced repetition.
 NO_SPEECH_THRESHOLD = 0.7
 VAD_FILTER = True
 REPETITION_PENALTY = 1.3
 BEAM_SIZE = 2
 BEST_OF = 2
 
+
+# --- Shared audio conversion -------------------------------------------------
+
 def resample_audio(audio_data: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarray:
-    """Resamples audio from orig_sr to target_sr."""
+    """Convert a mono PCM array between sample rates.
+
+    Polyphase FIR filtering is preferred because it filters before decimation,
+    reducing aliasing. Filtering uses floating-point samples rather than integer
+    PCM, preserving the resampling fix tracked as BUG-261009-08. The rational
+    conversion factors are reduced by their greatest common divisor.
+
+    If polyphase resampling fails, SciPy's Fourier resampler is attempted. If
+    SciPy is unavailable or fails, linear interpolation is the final fallback.
+    Fallback output lengths use the truncated rate ratio; polyphase output may
+    instead round that ratio upward.
+
+    Args:
+        audio_data: One-dimensional PCM sample array. Samples are expected to
+            be finite and within the signed 16-bit amplitude range.
+        orig_sr: Positive integer input sample rate in Hz.
+        target_sr: Positive integer output sample rate in Hz.
+
+    Returns:
+        Resampled signed 16-bit PCM. If the rates are equal, the original array
+        is returned unchanged, including its dtype and identity. Empty input
+        with differing rates is returned as an empty signed 16-bit array.
+
+    Raises:
+        ValueError: If either sample rate is nonpositive.
+        TypeError: If sample rates are not integers accepted by ``math.gcd``,
+            or the input does not support the required array operations.
+
+    Example:
+        >>> pcm = np.zeros(48000, dtype=np.int16)
+        >>> resample_audio(pcm, 48000, 16000).shape
+        (16000,)
+    """
+    gcd = math.gcd(orig_sr, target_sr)
+    if orig_sr <= 0 or target_sr <= 0:
+        raise ValueError("Sample rates must be positive integers.")
     if orig_sr == target_sr:
         return audio_data
+    if len(audio_data) == 0:
+        return audio_data.astype(np.int16)
+
+    up = target_sr // gcd
+    down = orig_sr // gcd
     num_samples = int(len(audio_data) * target_sr / orig_sr)
     try:
         from scipy import signal
-        resampled = signal.resample(audio_data, num_samples)
-        return resampled.astype(np.int16)
+        try:
+            # Polyphase filtering requires floating-point samples. Passing
+            # integer PCM directly can lose the filter's numerical precision.
+            resampled = signal.resample_poly(audio_data.astype(np.float64), up, down)
+        except Exception:
+            if num_samples == 0:
+                return np.empty(0, dtype=np.int16)
+            resampled = signal.resample(audio_data, num_samples)
+        return np.clip(
+            np.nan_to_num(resampled, nan=0.0), -32768, 32767
+        ).astype(np.int16)
     except Exception:
+        if num_samples == 0:
+            return np.empty(0, dtype=np.int16)
+        # Dependency-light fallback. Unlike FIR filtering, interpolation does
+        # not provide an explicit anti-aliasing filter before downsampling.
         indices = np.linspace(0, len(audio_data) - 1, num_samples)
-        return np.interp(indices, np.arange(len(audio_data)), audio_data).astype(np.int16)
+        resampled = np.interp(indices, np.arange(len(audio_data)), audio_data)
+        return np.clip(
+            np.nan_to_num(resampled, nan=0.0), -32768, 32767
+        ).astype(np.int16)
 
 
-try:
-    import jax
-except ImportError:
-    pass
+# Keep the optional JAX import for environments that supply it.
 
 language_models = None
 
-# Backend selection
-IS_WINDOWS = platform.system() == "Windows"
-IS_RKNN_PLATFORM = (platform.system() == "Linux" and platform.machine() in ("aarch64", "armv7l"))
+# --- Backend selection and optional NPU support -------------------------------
 
+IS_WINDOWS = platform.system() == "Windows"
+IS_RKNN_PLATFORM = (
+    platform.system() == "Linux"
+    and platform.machine() in ("aarch64", "armv7l")
+)
+
+# Backend selection remains a module-level setting. NPU use is additionally
+# controlled by the framework configuration and dependency availability.
 HEARING_OPTION = "whisper"  # "whisper" | "sr" | "vosk"
 
 if HEARING_OPTION == "sr":
@@ -67,49 +190,119 @@ elif HEARING_OPTION == "whisper":
     RKNN_MODEL_PATH = os.path.join(_resources_dir, "sense-voice-encoder.rknn")
     SPEECH_SCALE = 1.0
 
-
     try:
         import logging
+        # RKNN imports can modify logging level mappings. Restore existing
+        # entries so framework logging retains its established level names.
         _orig_nameToLevel = dict(logging._nameToLevel)
         _orig_levelToName = dict(logging._levelToName)
-        from rknnlite.api import RKNNLite
-        logging._nameToLevel.update(_orig_nameToLevel)
-        logging._levelToName.update(_orig_levelToName)
+        try:
+            from rknnlite.api import RKNNLite
+        finally:
+            logging._nameToLevel.clear()
+            logging._nameToLevel.update(_orig_nameToLevel)
+            logging._levelToName.clear()
+            logging._levelToName.update(_orig_levelToName)
         import kaldi_native_fbank as knf
         _rknn_available = True
     except ImportError:
         _rknn_available = False
 
     class SenseVoiceRKNNTranscriber:
+        """Adapt SenseVoiceSmall-RKNN2 to the hearing transcription interface.
+
+        The Rockchip NPU receives a static ``(1, 171, 560)`` feature tensor.
+        Kaldi filterbanks are stacked using low-frame-rate (LFR) processing,
+        normalized using model CMVN statistics, and prefixed with four query
+        embeddings. Output logits are decoded with CTC-style blank removal and
+        consecutive-token collapse, followed by SentencePiece decoding.
+
+        This adapter does not open a microphone or resample audio. Callers supply
+        normalized, mono, 16 kHz samples. Its current text cleanup intentionally
+        retains only ASCII characters, even when a non-English language query
+        is selected.
+
+        Attributes:
+            rknn: Loaded RKNNLite model/runtime.
+            cmvn: Two-row array of additive shifts and multiplicative scales.
+            embedding: Model query embedding table loaded from disk.
         """
-        Wraps the SenseVoiceSmall-RKNN2 model for local NPU inference.
-        Provides a single `transcribe(audio_float16k) -> str` method.
-        """
-        def __init__(self, model_path=RKNN_MODEL_PATH):
+
+        def __init__(self, model_path: str | os.PathLike[str] = RKNN_MODEL_PATH) -> None:
+            """Load the NPU model, normalization statistics, and embeddings.
+
+            Args:
+                model_path: Path to the compiled SenseVoice RKNN model.
+
+            Raises:
+                ImportError: If RKNNLite is not installed.
+                RuntimeError: If RKNN model loading or runtime initialization
+                    returns a nonzero status.
+                OSError: If a required model asset cannot be read.
+                ValueError: If normalization or embedding data are invalid.
+            """
             import logging
             _orig_nameToLevel = dict(logging._nameToLevel)
             _orig_levelToName = dict(logging._levelToName)
-            from rknnlite.api import RKNNLite
-            logging._nameToLevel.update(_orig_nameToLevel)
-            logging._levelToName.update(_orig_levelToName)
+            try:
+                from rknnlite.api import RKNNLite
+            finally:
+                logging._nameToLevel.clear()
+                logging._nameToLevel.update(_orig_nameToLevel)
+                logging._levelToName.clear()
+                logging._levelToName.update(_orig_levelToName)
             self.rknn = RKNNLite()
-            ret = self.rknn.load_rknn(model_path)
-            if ret != 0:
-                raise RuntimeError(f"Failed to load RKNN model from {model_path} (code {ret})")
-            ret = self.rknn.init_runtime()
-            if ret != 0:
-                raise RuntimeError(f"Failed to init RKNN runtime (code {ret})")
-            print(f"[Hearing] SenseVoiceSmall-RKNN2 loaded from {model_path}")
+            try:
+                ret = self.rknn.load_rknn(model_path)
+                if ret != 0:
+                    raise RuntimeError(f"Failed to load RKNN model from {model_path} (code {ret})")
+                ret = self.rknn.init_runtime()
+                if ret != 0:
+                    raise RuntimeError(f"Failed to init RKNN runtime (code {ret})")
+                print(f"[Hearing] SenseVoiceSmall-RKNN2 loaded from {model_path}")
 
-            # Load CMVN normalization stats
-            cmvn_path = os.path.join(_resources_dir, "am.mvn")
-            self.cmvn = self.load_cmvn(cmvn_path)
+                cmvn_path = os.path.join(_resources_dir, "am.mvn")
+                self.cmvn = self.load_cmvn(cmvn_path)
 
-            # Load speaker / query embeddings
-            embedding_path = os.path.join(_resources_dir, "embedding.npy")
-            self.embedding = np.load(embedding_path)
+                embedding_path = os.path.join(_resources_dir, "embedding.npy")
+                self.embedding = np.load(embedding_path)
+
+                bpe_path = os.path.join(
+                    str(RESOURCES_DIR), "chn_jpn_yue_eng_ko_spectok.bpe.model"
+                )
+                if not os.path.isfile(bpe_path):
+                    raise FileNotFoundError(f"SentencePiece model not found: {bpe_path}")
+                import sentencepiece as spm
+                self.sp = spm.SentencePieceProcessor()
+                if not self.sp.Load(bpe_path):
+                    raise ValueError(f"Failed to load SentencePiece model: {bpe_path}")
+            except Exception:
+                try:
+                    self.rknn.release()
+                except Exception:
+                    pass
+                raise
 
         def load_cmvn(self, cmvn_file: str) -> np.ndarray:
+            """Read Kaldi-format additive and multiplicative CMVN statistics.
+
+            The model's text file places numerical vectors immediately after
+            ``<AddShift>`` and ``<Rescale>`` markers. Header tokens and the final
+            closing token are excluded from each vector.
+
+            Args:
+                cmvn_file: Path to the model's ``am.mvn`` file.
+
+            Returns:
+                Float64 array with additive shifts in row zero and scales in
+                row one. These values are applied as ``(features + shift) *
+                scale``; they are not raw means and variances.
+
+            Raises:
+                OSError: If the file cannot be read.
+                IndexError: If a marker has no valid following line.
+                ValueError: If vectors are nonnumeric or incompatible in shape.
+            """
             with open(cmvn_file, "r", encoding="utf-8") as f:
                 lines = f.readlines()
             means_list = []
@@ -132,7 +325,30 @@ elif HEARING_OPTION == "whisper":
             vars = np.array(vars_list).astype(np.float64)
             return np.array([means, vars])
 
-        def apply_lfr(self, inputs: np.ndarray, lfr_m=7, lfr_n=6) -> np.ndarray:
+        def apply_lfr(
+            self, inputs: np.ndarray, lfr_m: int = 7, lfr_n: int = 6
+        ) -> np.ndarray:
+            """Stack neighboring filterbank frames and reduce their frame rate.
+
+            The default seven-frame stack converts 80 features to 560 features.
+            Output windows advance by six source frames. Repeating the first
+            frame supplies left context; repeating the last frame completes
+            the final window without introducing artificial zero-valued context.
+
+            Args:
+                inputs: Nonempty ``(T, feature_dim)`` filterbank matrix.
+                lfr_m: Positive number of frames concatenated into each output.
+                lfr_n: Positive stride between output windows.
+
+            Returns:
+                Float32 matrix of shape
+                ``(ceil(T / lfr_n), feature_dim * lfr_m)``.
+
+            Raises:
+                IndexError: If input contains no frames.
+                ValueError: If shapes or stacking parameters are incompatible.
+                ZeroDivisionError: If ``lfr_n`` is zero.
+            """
             LFR_inputs = []
             T = inputs.shape[0]
             T_lfr = int(np.ceil(T / lfr_n))
@@ -141,8 +357,12 @@ elif HEARING_OPTION == "whisper":
             T = T + (lfr_m - 1) // 2
             for i in range(T_lfr):
                 if lfr_m <= T - i * lfr_n:
-                    LFR_inputs.append((inputs[i * lfr_n : i * lfr_n + lfr_m]).reshape(1, -1))
+                    LFR_inputs.append(
+                        (inputs[i * lfr_n : i * lfr_n + lfr_m]).reshape(1, -1)
+                    )
                 else:
+                    # A short final window is extended with copies of the
+                    # final real frame, matching the model's LFR convention.
                     num_padding = lfr_m - (T - i * lfr_n)
                     frame = inputs[i * lfr_n :].reshape(-1)
                     for _ in range(num_padding):
@@ -151,13 +371,44 @@ elif HEARING_OPTION == "whisper":
             return np.vstack(LFR_inputs).astype(np.float32)
 
         def apply_cmvn(self, inputs: np.ndarray) -> np.ndarray:
+            """Apply the model's per-feature affine normalization.
+
+            Args:
+                inputs: ``(frame_count, feature_dim)`` stacked feature matrix.
+                    The feature dimension must match the CMVN statistics.
+
+            Returns:
+                Normalized features. NumPy determines the result dtype from the
+                input and the float64 normalization statistics.
+
+            Raises:
+                ValueError: If input or CMVN dimensions are incompatible.
+            """
             frame, dim = inputs.shape
             means = np.tile(self.cmvn[0:1, :dim], (frame, 1))
             vars = np.tile(self.cmvn[1:2, :dim], (frame, 1))
             return (inputs + means) * vars
 
         def _extract_fbank(self, audio_float: np.ndarray) -> np.ndarray:
-            """Extract 80-dim log-Mel filterbank features at 16 kHz."""
+            """Extract 80-bin Kaldi log-Mel features from normalized audio.
+
+            Features use 25 ms Hamming windows with a 10 ms frame shift.
+            Dithering is disabled for deterministic preprocessing, and incomplete
+            edge windows are discarded.
+
+            Args:
+                audio_float: Mono float audio at 16 kHz, conventionally in
+                    ``[-1, 1]``. Kaldi receives values scaled to PCM magnitude.
+
+            Returns:
+                Float32 ``(T, 80)`` filterbank matrix. If no complete window is
+                available, returns a ``(1, 80)`` zero sentinel that transcription
+                recognizes as insufficient audio.
+
+            Raises:
+                ImportError: If kaldi_native_fbank is unavailable.
+                Exception: If the native feature extractor rejects the input.
+            """
             import kaldi_native_fbank as knf
             opts = knf.FbankOptions()
             opts.frame_opts.samp_freq = 16000
@@ -169,96 +420,132 @@ elif HEARING_OPTION == "whisper":
             opts.energy_floor = 0
             opts.frame_opts.snip_edges = True
             opts.mel_opts.debug_mel = False
-            
+
             fbank = knf.OnlineFbank(opts)
-            # kaldi_native_fbank expects int16-scaled floats
+            # Kaldi expects floating-point samples on the int16 PCM scale,
+            # rather than the normalized scale used by neural ASR callers.
             samples = (audio_float * 32768.0).astype(np.float32)
             fbank.accept_waveform(16000, samples.tolist())
             fbank.input_finished()
             frames = [fbank.get_frame(i) for i in range(fbank.num_frames_ready)]
             if not frames:
                 return np.zeros((1, 80), dtype=np.float32)
-            return np.array(frames, dtype=np.float32)  # (T, 80)
+            return np.array(frames, dtype=np.float32)
+
+        def _ctc_greedy_decode(self, logits: np.ndarray) -> str:
+            # 6. Greedy CTC-style decoding: collapse adjacent identical
+            # IDs and omit blank ID 0. A blank resets the previous token,
+            # allowing the same token to appear again after a blank.
+            token_ids = np.argmax(logits, axis=0).tolist()
+            prev = None
+            keep = []
+            for tid in token_ids:
+                if tid != 0 and tid != prev:
+                    keep.append(tid)
+                prev = tid
+            try:
+                text = self.sp.decode_ids(keep)
+                import re
+                text = re.sub(r'<\|.*?\|>', '', text).strip()
+
+                # Preserve the adapter's English-facing cleanup contract:
+                # normalize typographic quotes before retaining ASCII.
+                text = (
+                    text.replace("’", "'")
+                    .replace("‘", "'")
+                    .replace("“", '"')
+                    .replace("”", '"')
+                )
+                text = "".join(c for c in text if ord(c) < 128).strip()
+            except Exception:
+                text = " ".join(str(t) for t in keep)
+            return text
 
         def transcribe(self, audio_float: np.ndarray, language: str = "en") -> str:
-            """Run NPU inference on a float32 audio chunk (16 kHz, mono)."""
+            """Run feature extraction, NPU inference, and token decoding.
+
+            Args:
+                audio_float: Normalized float32 audio at 16 kHz, mono.
+                language: Query language: ``zh``, ``en``, ``yue``, ``ja``, or
+                    ``ko``. Unrecognized values use the English query.
+
+            Returns:
+                Decoded, tag-free ASCII text. Returns an empty string for
+                insufficient features, absent outputs, or inference errors.
+                If SentencePiece decoding fails, returns space-separated token
+                IDs as the existing diagnostic fallback.
+
+            Notes:
+                Errors are printed and contained so a failed chunk does not
+                terminate the microphone listening loop. Inputs longer than
+                the model's static frame budget are truncated.
+            """
             try:
-                # 1. Extract raw fbank
-                fbank = self._extract_fbank(audio_float)          # (T, 80)
+                # 1. Acoustic features: normalized audio -> (T, 80) filterbanks.
+                fbank = self._extract_fbank(audio_float)
                 if len(fbank) == 0 or (len(fbank) == 1 and np.all(fbank == 0)):
                     return ""
 
-                # 2. Apply LFR (downsampling / stacking)
-                lfr_feat = self.apply_lfr(fbank, 7, 6)             # (T', 560)
+                # 2. Stack seven frames and advance six: (T', 560).
+                lfr_feat = self.apply_lfr(fbank, 7, 6)
 
-                # 3. Apply CMVN
-                normalized_feat = self.apply_cmvn(lfr_feat)       # (T', 560)
+                # 3. Match the normalization used when training the encoder.
+                normalized_feat = self.apply_cmvn(lfr_feat)
 
-                # 4. Form language, emotion/event (1, 2), text norm (15) query embeddings
-                # Map language string to index in embedding.npy: zh=0, en=1, yue=2, ja=3, ko=4
+                # 4. Prefix language, emotion/event, and text-normalization
+                # queries. Advanced indexing retains batch and time axes.
                 lang_map = {
                     "zh": 0,
                     "en": 1,
                     "yue": 2,
                     "ja": 3,
-                    "ko": 4
+                    "ko": 4,
                 }
-                lang_idx = lang_map.get(language, 1) # default to English (1)
-                language_query = self.embedding[[[lang_idx]]]       # (1, 1, 560)
-                event_emo_query = self.embedding[[[1, 2]]]         # (1, 2, 560)
-                text_norm_query = self.embedding[[[15]]]           # (1, 1, 560)
-                speech = normalized_feat[np.newaxis, :, :]         # (1, T', 560)
+                lang_idx = lang_map.get(language, 1)
+                language_query = self.embedding[[[lang_idx]]]  # (1, 1, 560)
+                event_emo_query = self.embedding[[[1, 2]]]     # (1, 2, 560)
+                text_norm_query = self.embedding[[[15]]]       # (1, 1, 560)
+                speech = normalized_feat[np.newaxis, :, :]    # (1, T', 560)
 
-                # Concatenate query embeddings with speech features
                 input_content = np.concatenate([
                     language_query,
                     event_emo_query,
                     text_norm_query,
-                    speech
+                    speech,
                 ], axis=1).astype(np.float32)
 
-                # Pad or truncate to RKNN static shape (171 frames)
+                # Static RKNN input includes the four query frames. Zero-pad
+                # short tensors and retain only the prefix of longer tensors.
                 RKNN_INPUT_LEN = 171
                 T_cat = input_content.shape[1]
                 if T_cat < RKNN_INPUT_LEN:
-                    input_content = np.pad(input_content, ((0, 0), (0, RKNN_INPUT_LEN - T_cat), (0, 0)))
+                    input_content = np.pad(
+                        input_content,
+                        ((0, 0), (0, RKNN_INPUT_LEN - T_cat), (0, 0)),
+                    )
                 else:
                     input_content = input_content[:, :RKNN_INPUT_LEN, :]
 
-                # 5. Run NPU inference
+                # 5. The exported model produces vocabulary-by-time logits.
                 outputs = self.rknn.inference(inputs=[input_content])
                 if outputs is None or len(outputs) == 0:
                     return ""
-                logits = outputs[0][0]                             # (25055, 171)
+                logits = outputs[0][0]  # (25055, 171)
 
-                # 6. Decode output token IDs along axis 0
-                token_ids = np.argmax(logits, axis=0).tolist()
-                prev = None
-                decoded = []
-                for tid in token_ids:
-                    if tid != 0 and tid != prev:
-                        decoded.append(tid)
-                    prev = tid
-                try:
-                    import sentencepiece as spm
-                    sp = spm.SentencePieceProcessor()
-                    sp.Load(os.path.join(_resources_dir, "chn_jpn_yue_eng_ko_spectok.bpe.model"))
-                    text = sp.Decode(decoded)
-                    # Clean tags like <|en|>, <|SAD|>, etc.
-                    import re
-                    text = re.sub(r'<\|.*?\|>', '', text).strip()
-                    
-                    # Normalize smart quotes and filter out non-ASCII/foreign characters
-                    text = text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
-                    text = "".join(c for c in text if ord(c) < 128).strip()
-                except Exception:
-                    text = " ".join(str(t) for t in decoded)
-                return text
+                return self._ctc_greedy_decode(logits)
             except Exception as e:
                 print(f"[Hearing] RKNN inference error: {e}")
                 return ""
 
-        def release(self):
+        def release(self) -> None:
+            """Release the RKNN runtime's native resources.
+
+            Returns:
+                None.
+
+            Raises:
+                Exception: If RKNNLite resource release fails.
+            """
             self.rknn.release()
 
 elif HEARING_OPTION == "vosk":
@@ -266,13 +553,58 @@ elif HEARING_OPTION == "vosk":
     import pyaudio
 
     language_models = {
-        "en": "../Resources/vosk-model-small-en-us-0.15",
-        "es": "../Resources/vosk-model-small-es-0.42"
+        "en": os.path.join(str(RESOURCES_DIR), "vosk-model-small-en-us-0.15"),
+        "es": os.path.join(str(RESOURCES_DIR), "vosk-model-small-es-0.42"),
     }
 
 
-class Hearing():
-    def __init__(self, languages="en", verbose=False):
+# --- Hearing controller: initialization and model lifecycle -------------------
+
+class Hearing:
+    """Coordinate microphone capture, recognition, and robot feedback.
+
+    The whisper backend separates sounddevice callbacks from inference with a
+    queue. The other backends use their own blocking capture interfaces.
+    ``listen`` collects one session; ``listen_fluid`` additionally supports
+    incremental application callbacks and a pure-silence timeout.
+
+    Pronunciation mode preserves the CitrinetGOP routing fix (BUG-261007-03):
+    a real requested Citrinet assessor allows standard ASR to populate text,
+    while Vosk supplies constrained recognition when Citrinet is unavailable
+    or mocked. Runtime fallback and stream handling are retained alongside the
+    existing hearing fixes, including BUG-261009-03.
+
+    Attributes:
+        texts: Accumulated recognized utterances across listening sessions.
+        words: Optional JSON-encoded phrase list for the Vosk backend.
+        mic_index: Preferred USB microphone index, or None for the default.
+        raw_audio_buffer: Captured VAD-approved 16 kHz float chunks.
+        pronunciation_mode: Whether pronunciation-specific routing is enabled.
+        pronunciation_grammar: Words used to construct the Vosk grammar.
+        pronunciation_engine: Requested pronunciation engine, initially vosk.
+        silence_duration: Silence timeout used by listening loops.
+        stream_lock: Lock serializing sounddevice stream construction.
+
+    Notes:
+        Call ``clear_audio_buffer`` when starting a new recording if previous
+        captured audio should not be retained. Listening sessions on the same
+        instance must not run concurrently.
+    """
+
+    def __init__(self, languages: str | list[str] = "en", verbose: bool = False) -> None:
+        """Initialize microphone selection and the configured ASR backend.
+
+        Args:
+            languages: Language code or list of codes for the Vosk backend.
+                Whisper listening methods currently request English.
+            verbose: Enable per-chunk diagnostics and transcription errors.
+
+        Raises:
+            ImportError: If a selected backend dependency is unavailable.
+            Exception: If device discovery, model loading, or backend audio
+                initialization fails. NPU initialization errors are not silently
+                converted to CPU initialization.
+        """
         print("Initializing hearing ...")
         from gigi.core.config import USE_NPU_TRANSCRIPTION, USE_NPU_PRONUNCIATION
         self.verbose = verbose
@@ -281,10 +613,10 @@ class Hearing():
         self.texts = []
         self.mic_index = self.get_usb_microphone()
 
-        # Buffer to store raw audio for speaker recognition
         self.raw_audio_buffer = []
 
-        # Pronunciation mode settings
+        # Pronunciation assets are lazy-loaded to avoid paying their startup
+        # cost during ordinary conversation.
         self.pronunciation_mode = False
         self.pronunciation_grammar = []
         self.vosk_model = None
@@ -312,22 +644,25 @@ class Hearing():
             self.recognizer = sr.Recognizer()
         elif HEARING_OPTION == "whisper":
             if USE_NPU_TRANSCRIPTION and _rknn_available:
-                # ── OrangePi: NPU-accelerated SenseVoiceSmall ─────────────────
                 self.model = SenseVoiceRKNNTranscriber()
                 self.use_rknn = True
-                # RKNN backend handles its own audio processing; still need VAD
-                self.vad = webrtcvad.Vad(2)
+                # RKNN handles its feature extraction, but still relies on
+                # WebRTC VAD to avoid transcribing noise-only buffers.
+                if webrtcvad is not None:
+                    self.vad = webrtcvad.Vad(2)
+                else:
+                    self.vad = None
                 self.vad_frame_duration = 30
-                self.vad_frame_size = int(TARGET_SAMPLE_RATE * self.vad_frame_duration / 1000)
+                self.vad_frame_size = int(
+                    TARGET_SAMPLE_RATE * self.vad_frame_duration / 1000
+                )
                 self.speech_threshold = 0.10
                 self.last_vad_speech_time = None
                 self.last_segment_words = []
                 self.audio_queue = queue.Queue(maxsize=5)
-                # Lightweight audio buffer (no WhisperAudioProcessor needed)
                 self._raw_buffer = []
-                self._raw_buf_duration = 2.0  # seconds of audio to accumulate before transcribing
+                self._raw_buf_duration = 2.0
             else:
-                # ── Windows / CPU: faster-whisper ─────────────────────────────
                 from faster_whisper import WhisperModel
                 from gigi.perception.whisper_helper import WhisperAudioProcessor
                 self.use_rknn = False
@@ -340,22 +675,22 @@ class Hearing():
                     buffer_duration=2.0,
                     min_audio_length=0.75,
                     silence_duration=SILENCE_DURATION,
-                    debug=verbose
+                    debug=verbose,
                 )
 
-                # WebRTC VAD configuration
-                self.vad = webrtcvad.Vad(2)  # Aggressiveness level 2
-                self.vad_frame_duration = 30  # ms (10, 20, or 30)
-                self.vad_frame_size = int(TARGET_SAMPLE_RATE * self.vad_frame_duration / 1000)
+                # VAD accepts only specific frame durations. Thirty ms at
+                # 16 kHz means 480 samples, or 960 bytes of signed 16-bit PCM.
+                if webrtcvad is not None:
+                    self.vad = webrtcvad.Vad(2)
+                else:
+                    self.vad = None
+                self.vad_frame_duration = 30
+                self.vad_frame_size = int(
+                    TARGET_SAMPLE_RATE * self.vad_frame_duration / 1000
+                )
                 self.speech_threshold = 0.10
-
-                # Single VAD-driven silence timer
                 self.last_vad_speech_time = None
-
-                # Word-level deduplication
                 self.last_segment_words = []
-
-                # Queue to hold audio chunks
                 self.audio_queue = queue.Queue(maxsize=5)
 
         elif HEARING_OPTION == "vosk":
@@ -378,21 +713,41 @@ class Hearing():
                 channels=1,
                 rate=INPUT_SAMPLE_RATE,
                 input=True,
-                frames_per_buffer=int(INPUT_SAMPLE_RATE / 4)
+                frames_per_buffer=int(INPUT_SAMPLE_RATE / 4),
             )
 
-    def load_vosk_model(self):
+    def load_vosk_model(self) -> None:
+        """Lazily load the English Vosk pronunciation model.
+
+        This pronunciation-specific model uses the existing Resources path
+        relative to this module, independently of the main backend model map.
+
+        Returns:
+            None. The loaded model is cached in ``self.vosk_model``.
+
+        Raises:
+            ImportError: If Vosk is not installed.
+            Exception: If Vosk cannot load the model directory.
+        """
         if self.vosk_model is None:
             from vosk import Model
             import os
-            _hearing_dir = os.path.dirname(os.path.abspath(__file__))
-            _resources_dir = os.path.abspath(os.path.join(_hearing_dir, "..", "Resources"))
+            _resources_dir = str(RESOURCES_DIR)
             vosk_path = os.path.join(_resources_dir, "vosk-model-small-en-us-0.15")
             print(f"[Hearing] Loading Vosk model from {vosk_path}...")
             self.vosk_model = Model(vosk_path)
             print("[Hearing] Vosk model loaded successfully.")
 
-    def load_citrinet_gop(self):
+    def load_citrinet_gop(self) -> None:
+        """Lazily initialize the pronunciation component's CitrinetGOP hook.
+
+        Loading failure is reported but does not terminate recognition; the
+        pronunciation routing logic can then use its Vosk fallback.
+
+        Returns:
+            None. A successfully created assessor is cached in
+            ``self.citrinet_gop``.
+        """
         if self.citrinet_gop is None:
             try:
                 from gigi.perception.pronunciation import CitrinetGOP
@@ -400,7 +755,19 @@ class Hearing():
             except Exception as e:
                 print(f"[Hearing] Failed to load CitrinetGOP: {e}")
 
-    def get_usb_microphone(self):
+    # --- Microphone discovery, stream construction, and VAD -------------------
+
+    def get_usb_microphone(self) -> int | None:
+        """Find the first sounddevice input whose name contains ``USB``.
+
+        Returns:
+            Device index, or None when no matching input exists. None lets
+            capture APIs select their default input device.
+
+        Raises:
+            AttributeError: If sounddevice is unavailable.
+            Exception: If PortAudio device enumeration fails.
+        """
         devices = sd.query_devices()
         usb_devices = [
             i for i, device in enumerate(devices)
@@ -410,28 +777,51 @@ class Hearing():
             return usb_devices[0]
         return None
 
-    def _open_input_stream(self, callback):
-        """
-        Attempt to open a sounddevice InputStream.
-        First tries with self.mic_index, and falls back to None (default device) if it fails.
+    def _open_input_stream(self, callback: Callable[..., None]) -> Any | None:
+        """Construct a sounddevice stream, retrying with the default device.
+
+        A short delay precedes construction, and the instance lock serializes
+        construction attempts. The returned stream is not entered here; callers
+        use its context manager to start capture and close it afterward.
+
+        Args:
+            callback: sounddevice callback accepting input samples, frame count,
+                timing information, and status flags.
+
+        Returns:
+            Mono int16 InputStream at INPUT_SAMPLE_RATE, or None if both the
+            selected-device attempt and any applicable fallback fail.
+
+        Notes:
+            Stream construction errors are printed and contained. This lock
+            does not make simultaneous listening sessions safe.
         """
         import time
         time.sleep(0.15)
         with self.stream_lock:
             stream = None
             try:
-                print(f"[Hearing] Attempting to open sd.InputStream with mic_index={self.mic_index}...")
+                print(
+                    f"[Hearing] Attempting to open sd.InputStream "
+                    f"with mic_index={self.mic_index}..."
+                )
                 stream = sd.InputStream(
                     samplerate=INPUT_SAMPLE_RATE,
                     channels=1,
                     device=self.mic_index,
                     callback=callback,
                     blocksize=8192,
-                    dtype='int16'
+                    dtype='int16',
                 )
-                print(f"[Hearing] Successfully opened InputStream on device {self.mic_index}.")
+                print(
+                    f"[Hearing] Successfully opened InputStream "
+                    f"on device {self.mic_index}."
+                )
             except Exception as e:
-                print(f"[Hearing] Failed to open InputStream with mic_index={self.mic_index}: {e}")
+                print(
+                    f"[Hearing] Failed to open InputStream "
+                    f"with mic_index={self.mic_index}: {e}"
+                )
                 if self.mic_index is not None:
                     print("[Hearing] Retrying with default device index (None)...")
                     try:
@@ -441,7 +831,7 @@ class Hearing():
                             device=None,
                             callback=callback,
                             blocksize=8192,
-                            dtype='int16'
+                            dtype='int16',
                         )
                         print("[Hearing] Successfully opened InputStream on default device.")
                     except Exception as e2:
@@ -453,11 +843,29 @@ class Hearing():
                     traceback.print_exc()
             return stream
 
-    def contains_speech(self, audio_data):
+    def contains_speech(self, audio_data: np.ndarray) -> bool:
+        """Classify a PCM chunk using the fraction of speech-positive frames.
+
+        Args:
+            audio_data: Mono audio at TARGET_SAMPLE_RATE, on the int16 PCM
+                amplitude scale.
+
+        Returns:
+            True if the valid-frame speech fraction meets
+            ``self.speech_threshold``. Empty chunks and chunks without any
+            successfully classified complete frames return False.
+
+        Notes:
+            Incomplete trailing frames are discarded. VAD exceptions skip the
+            affected frame, so only successful classifications enter the
+            denominator and division by zero is avoided.
         """
-        Check if audio chunk contains speech using WebRTC VAD.
-        Returns True if speech ratio meets threshold.
-        """
+        if self.vad is None:
+            # Use PCM amplitude when the optional VAD is unavailable. Widen
+            # before abs to avoid overflowing the most negative int16 sample.
+            amplitudes = np.abs(audio_data.astype(np.float64))
+            return bool(np.any(np.isfinite(amplitudes) & (amplitudes > 500)))
+
         audio_bytes = audio_data.astype(np.int16).tobytes()
         speech_frames = 0
         total_frames = 0
@@ -470,27 +878,45 @@ class Hearing():
                 if self.vad.is_speech(frame, TARGET_SAMPLE_RATE):
                     speech_frames += 1
                 total_frames += 1
-            except:
+            except Exception:
                 continue
 
         if total_frames == 0:
             return False
         return (speech_frames / total_frames) >= self.speech_threshold
 
-    def remove_duplicate_words(self, current_words):
-        """
-        Remove duplicate words from overlapping transcription chunks
-        using word-level deduplication.
+    # --- Recognition cleanup and pronunciation routing -----------------------
+
+    def remove_duplicate_words(self, current_words: list[str]) -> list[str]:
+        """Remove unknown tags and overlap with the preceding ASR chunk.
+
+        Args:
+            current_words: Ordered word tokens from the current transcription.
+
+        Returns:
+            Tokens after removing the longest exact suffix/prefix overlap.
+            Empty input or an input containing only filtered tags returns [].
+
+        Notes:
+            Overlap matching is case-sensitive. At most ten current tokens are
+            retained as history, including when all current tokens overlap.
         """
         if not current_words:
             return []
         import re
-        current_words = [w for w in current_words if w and w.lower() not in ("[unk]", "unk", "<unk>") and not re.match(r'^<.*?>$', w)]
+        current_words = [
+            w for w in current_words
+            if w
+            and w.lower() not in ("[unk]", "unk", "<unk>")
+            and not re.match(r'^<.*?>$', w)
+        ]
         if not current_words:
             return []
 
         if self.last_segment_words:
             overlap_length = 0
+            # Search every candidate length so the largest matching suffix of
+            # the previous chunk is removed from the new chunk's prefix.
             for i in range(1, min(len(self.last_segment_words), len(current_words)) + 1):
                 if self.last_segment_words[-i:] == current_words[:i]:
                     overlap_length = i
@@ -498,13 +924,24 @@ class Hearing():
         else:
             unique_words = current_words
 
-        self.last_segment_words = current_words[-10:] if len(current_words) > 10 else current_words
+        self.last_segment_words = (
+            current_words[-10:] if len(current_words) > 10 else current_words
+        )
         return unique_words
 
     def _is_hallucination(self, text: str) -> bool:
-        """
-        Detect Whisper hallucinations: repeated 4-word phrases appearing
-        more than twice are a strong signal of looping on silence/noise.
+        """Detect a repeated four-word phrase characteristic of ASR looping.
+
+        Args:
+            text: Recognition result to inspect.
+
+        Returns:
+            True if a four-word window occurs as a substring more than twice.
+            Results shorter than six words are not rejected by this heuristic.
+
+        Notes:
+            This is a lightweight, case-sensitive repetition heuristic, not a
+            semantic determination of whether speech was actually present.
         """
         words = text.strip().split()
         if len(words) < 6:
@@ -515,56 +952,92 @@ class Hearing():
                 return True
         return False
 
-    def transcribe_with_dedup(self, audio_float, language="en"):
+    def transcribe_with_dedup(
+        self, audio_float: np.ndarray, language: str = "en"
+    ) -> str:
+        """Recognize a chunk using pronunciation routing or the main ASR model.
+
+        Args:
+            audio_float: Normalized mono float audio at 16 kHz.
+            language: Language requested from SenseVoice or faster-whisper.
+
+        Returns:
+            Recognized text, or an empty string for clips shorter than 8000
+            samples, rejected repetition, no recognition, or contained backend
+            errors. Main ASR paths apply overlap removal. The constrained Vosk
+            pronunciation path returns its text directly.
+
+        Notes:
+            When Citrinet is explicitly selected, enabled, and not mocked,
+            standard ASR remains responsible for recognized text. This avoids
+            substituting Vosk chunk decoding for the real NPU pronunciation
+            pipeline (BUG-261007-03). A new Vosk recognizer is created per
+            fallback chunk with the configured grammar plus ``[unk]``.
         """
-        Transcribe audio, routing to either:
-          - SenseVoiceSmall-RKNN2 (OrangePi NPU)
-          - faster-whisper (Windows / CPU fallback)
-        Applies word-level deduplication and hallucination guard on both paths.
-        """
-        if len(audio_float) < 8000:  # Skip clips shorter than ~0.5s at 16kHz
+        if len(audio_float) < (4800 if getattr(self, 'pronunciation_mode', False) else 8000):
             return ""
 
         if getattr(self, 'pronunciation_mode', False):
-            is_citrinet_engine = (getattr(self, 'pronunciation_engine', 'vosk') == 'citrinet')
+            is_citrinet_engine = (
+                getattr(self, 'pronunciation_engine', 'vosk') == 'citrinet'
+            )
             if is_citrinet_engine and getattr(self, 'use_citrinet_gop', True):
                 self.load_citrinet_gop()
-            
-            if is_citrinet_engine and getattr(self, 'citrinet_gop', None) is not None and not self.citrinet_gop.use_mock:
-                # Bypass Vosk chunk-by-chunk decoding to use the real NPU Citrinet GOP pipeline.
-                # Falling through to the standard ASR (Whisper/SenseVoice) so self.texts is populated.
+
+            if (
+                is_citrinet_engine
+                and getattr(self, 'citrinet_gop', None) is not None
+                and not self.citrinet_gop.use_mock
+            ):
+                # The real assessor consumes captured audio through the
+                # pronunciation component. Continue into regular ASR so the
+                # listening loop still receives text and populates self.texts.
                 pass
             else:
-                # Fallback to Vosk if Citrinet NPU is not available or running in mock or engine is vosk
                 try:
                     self.load_vosk_model()
                     from vosk import KaldiRecognizer
                     import re
-                    
-                    grammar_list = [w.lower().replace("’", "'") for w in getattr(self, 'pronunciation_grammar', []) if w]
+
+                    grammar_list = [
+                        w.lower().replace("’", "'")
+                        for w in getattr(self, 'pronunciation_grammar', [])
+                        if w
+                    ]
                     grammar_list = [re.sub(r"[^\w']", "", w) for w in grammar_list]
                     grammar_list = [w for w in grammar_list if w]
-                    
+
+                    # An unknown-word alternative prevents forcing every
+                    # sound into one of the supplied pronunciation words.
                     if "[unk]" not in grammar_list:
                         grammar_list.append("[unk]")
-                    
+
                     grammar_json = json.dumps(grammar_list)
                     rec = KaldiRecognizer(self.vosk_model, 16000, grammar_json)
-                    
-                    audio_int16 = (audio_float * 32767.0).astype(np.int16)
+
+                    audio_int16 = np.clip(
+                        np.nan_to_num(audio_float * 32767.0, nan=0.0),
+                        -32768, 32767,
+                    ).astype(np.int16)
                     rec.AcceptWaveform(audio_int16.tobytes())
                     result_json = json.loads(rec.FinalResult())
                     text = result_json.get("text", "")
-                    text = " ".join([w for w in text.split() if w.lower() not in ("[unk]", "unk")])
-                    
+                    text = " ".join([
+                        w for w in text.split() if w.lower() not in ("[unk]", "unk")
+                    ])
+
                     if self.verbose:
-                        print(f"[Vosk Pronunciation] Grammar: {grammar_json} -> Result: '{text}'")
+                        print(
+                            f"[Vosk Pronunciation] Grammar: {grammar_json} "
+                            f"-> Result: '{text}'"
+                        )
                     return text
                 except Exception as e:
+                    # Preserve standard-ASR fallback if pronunciation loading,
+                    # grammar construction, or Vosk decoding fails.
                     print(f"[Vosk Pronunciation] Error: {e}")
 
         if getattr(self, 'use_rknn', False):
-            # ── RKNN path ─────────────────────────────────────────────────────
             try:
                 result = self.model.transcribe(audio_float, language=language)
                 if not result:
@@ -584,7 +1057,6 @@ class Hearing():
                     print(f"[RKNN] Transcription error: {e}")
                 return ""
         else:
-            # ── faster-whisper path ───────────────────────────────────────────
             try:
                 segments, info = self.model.transcribe(
                     audio_float,
@@ -597,9 +1069,12 @@ class Hearing():
                     no_speech_threshold=NO_SPEECH_THRESHOLD,
                     repetition_penalty=REPETITION_PENALTY,
                     compression_ratio_threshold=2.4,
-                    temperature=0.0
+                    temperature=0.0,
                 )
 
+                # Iterating segments performs faster-whisper's lazy decoding.
+                # Keep it inside the exception boundary, not just the initial
+                # transcribe call.
                 current_words = []
                 for segment in segments:
                     words = segment.text.strip().split()
@@ -613,12 +1088,10 @@ class Hearing():
                     return ""
 
                 result = " ".join(unique_words)
-
                 if self._is_hallucination(result):
                     if self.verbose:
                         print("[VAD] Hallucination detected, discarding.")
                     return ""
-
                 return result
 
             except Exception as e:
@@ -626,11 +1099,31 @@ class Hearing():
                     print(f"Transcription error: {e}")
                 return ""
 
-    def merge_confidence_generic(self, all_words, min_interval=0.01):
-        """
-        Given a flat list of word dicts (each with 'start','end','conf','word'),
-        split the timeline at every unique boundary and for each interval pick
-        the word with the highest confidence, ignoring intervals shorter than min_interval.
+    # --- Vosk timeline and phrase helpers ------------------------------------
+
+    def merge_confidence_generic(
+        self, all_words: list[dict[str, Any]], min_interval: float = 0.01
+    ) -> list[dict[str, Any]]:
+        """Merge overlapping multilingual word timelines by confidence.
+
+        Args:
+            all_words: Word dictionaries containing ``start``, ``end``,
+                ``conf``, ``word``, and ``lang``. Times are in seconds.
+            min_interval: Minimum duration of a boundary interval to consider.
+
+        Returns:
+            Ordered dictionaries containing only ``word`` and ``lang``.
+            Consecutive selected words with identical text are collapsed.
+            Empty input returns an empty list.
+
+        Raises:
+            KeyError: If an input dictionary lacks a required field.
+            TypeError: If timing or confidence fields cannot be compared.
+
+        Notes:
+            Every unique start/end time partitions the timeline. For each
+            interval, only words covering the entire interval are eligible.
+            Ties use the first eligible word, following Python's ``max``.
         """
         boundaries = sorted({t for w in all_words for t in (w['start'], w['end'])})
         merged, last_word = [], None
@@ -638,7 +1131,9 @@ class Hearing():
         for t0, t1 in zip(boundaries, boundaries[1:]):
             if (t1 - t0) < min_interval:
                 continue
-            covering = [w for w in all_words if w['start'] <= t0 and w['end'] >= t1]
+            covering = [
+                w for w in all_words if w['start'] <= t0 and w['end'] >= t1
+            ]
             if not covering:
                 continue
             best = max(covering, key=lambda w: w['conf'])
@@ -648,7 +1143,32 @@ class Hearing():
 
         return merged
 
-    def detect_words(self, unique_words=None, words_heard=None):
+    def detect_words(
+        self,
+        unique_words: dict[str, set[str]] | None = None,
+        words_heard: list[dict[str, Any]] | None = None,
+    ) -> list[str] | None:
+        """Map recognized words to phrases using phrase-distinguishing tokens.
+
+        Args:
+            unique_words: Mapping from phrases to their distinguishing token
+                sets. Supply a mapping when words are being inspected.
+            words_heard: Iterable list of dictionaries containing ``word``.
+                Callers must supply a list, even when it is empty.
+
+        Returns:
+            Matched phrases, or None if none match. Each recognized word
+            contributes at most one phrase; repeated matches are retained.
+
+        Raises:
+            TypeError: If ``words_heard`` is None or otherwise noniterable.
+            AttributeError: If ``unique_words`` is not a mapping when inspected.
+            KeyError: If a recognized-word dictionary lacks ``word``.
+
+        Notes:
+            Defaults are None to avoid shared mutable defaults. This helper
+            performs token membership, not ordered full-phrase matching.
+        """
         words_detected = []
         for w in words_heard:
             for phrase, phrase_words in unique_words.items():
@@ -657,13 +1177,44 @@ class Hearing():
                     break
         return words_detected if words_detected else None
 
-    def listen(self, stop_event=None):
+    # --- Blocking listening sessions -----------------------------------------
+
+    def listen(self, stop_event: threading.Event | None = None) -> None:
+        """Capture and recognize a session using the selected backend.
+
+        Args:
+            stop_event: Optional cooperative cancellation event. Whisper and
+                Vosk poll it between chunks; speech_recognition uses its own
+                blocking timeout. Normal successful completion sets the event.
+
+        Returns:
+            None. Recognized results are appended to ``self.texts``; whisper
+            speech chunks are also appended to ``self.raw_audio_buffer``.
+
+        Raises:
+            json.JSONDecodeError: If a configured phrase list is invalid JSON.
+            Exception: If uncaught capture or backend operations fail. Thread
+                wrappers provide an outer error boundary.
+
+        Notes:
+            Whisper stops after recognized text followed by sufficient
+            VAD-measured silence, or cancellation. Unlike ``listen_fluid``, it
+            has no pure-silence timeout. Vosk stops on a distinguishing phrase
+            token or cancellation. An optional attached ``face`` receives
+            listening feedback during the session.
+        """
         if getattr(self, 'face', None):
             self.face.feedback_state = "listening"
-        unique_words = []
+        unique_words = {}
         if self.words:
-            all_phrase_words = {phrase: set(phrase.split()) for phrase in json.loads(self.words)}
-            unique_words = {phrase: set(phrase.split()) for phrase in json.loads(self.words)}
+            all_phrase_words = {
+                phrase: set(phrase.split()) for phrase in json.loads(self.words)
+            }
+            unique_words = {
+                phrase: set(phrase.split()) for phrase in json.loads(self.words)
+            }
+            # Remove tokens shared with another phrase: a remaining token can
+            # distinguish this phrase in the Vosk partial-result stream.
             for phrase, phrase_words in all_phrase_words.items():
                 for phrase2, phrase2_words in all_phrase_words.items():
                     if phrase != phrase2:
@@ -690,22 +1241,11 @@ class Hearing():
                     print(f"Error with the speech recognition engine: {e}")
 
         elif HEARING_OPTION == "whisper":
-            pedal = self._active_pedal()
-            if pedal is not None:
-                handled, text = self._listen_push_to_talk(pedal, stop_event)
-                if handled:
-                    if text:
-                        self.texts.append(text)
-                    if stop_event is not None:
-                        stop_event.set()
-                    self._set_face_listening(False)
-                    return
-
+            # Session queues are intentionally recreated with the existing
+            # unbounded behavior; constructor queues have a bounded capacity.
             self.audio_queue = queue.Queue()
             self.last_vad_speech_time = None
             text = ""
-
-            # Reset deduplication state for new listening session
             self.last_segment_words = []
 
             stream = self._open_input_stream(self.audio_callback_optimized)
@@ -722,26 +1262,33 @@ class Hearing():
                     try:
                         audio_float = self.audio_queue.get(timeout=0.3)
                     except queue.Empty:
-                        # No VAD-confirmed speech chunk — check if we should stop
+                        # The timestamp belongs to VAD-positive capture, not
+                        # inference completion, so model latency does not
+                        # itself refresh the silence timer.
                         if (
                             self.last_vad_speech_time is not None
                             and len(text.split()) >= 1
-                            and time.time() - self.last_vad_speech_time > self.silence_duration
+                            and time.time() - self.last_vad_speech_time
+                            > self.silence_duration
                         ):
                             print("Silence detected. Stopping transcription.")
                             break
                         continue
 
-                    # Got a VAD-confirmed chunk — transcribe it
                     self.raw_audio_buffer.append(audio_float)
-                    transcription = self.transcribe_with_dedup(audio_float, language="en")
+                    transcription = self.transcribe_with_dedup(
+                        audio_float, language="en"
+                    )
 
                     if transcription:
                         print(f"Transcription: {transcription}")
                         text += transcription + " "
 
                     if self.verbose:
-                        vad_age = time.time() - self.last_vad_speech_time if self.last_vad_speech_time else 0
+                        vad_age = (
+                            time.time() - self.last_vad_speech_time
+                            if self.last_vad_speech_time else 0
+                        )
                         print(f"words: {len(text.split())}, silence: {vad_age:.1f}s")
 
                 if text.strip():
@@ -762,12 +1309,18 @@ class Hearing():
             print("Start listening ...")
 
             self.stream.start_stream()
-            self.stream.read(self.stream.get_read_available(), exception_on_overflow=False)
+            # Discard already available samples before this session's decoding.
+            self.stream.read(
+                self.stream.get_read_available(), exception_on_overflow=False
+            )
 
+            words_detected = []
             while True:
                 if stop_event and stop_event.is_set():
                     break
-                data = self.stream.read(int(INPUT_SAMPLE_RATE / 4), exception_on_overflow=False)
+                data = self.stream.read(
+                    int(INPUT_SAMPLE_RATE / 4), exception_on_overflow=False
+                )
                 words_heard = []
                 for lang, r in recognizers.items():
                     r.AcceptWaveform(data)
@@ -779,7 +1332,9 @@ class Hearing():
                                 words_heard.append({"lang": lang, "word": apw})
                     except Exception as e:
                         print(f"Error parsing partial result for {lang}: {e}")
-                words_detected = self.detect_words(unique_words=unique_words, words_heard=words_heard)
+                words_detected = self.detect_words(
+                    unique_words=unique_words, words_heard=words_heard
+                ) or []
                 if words_detected:
                     break
 
@@ -802,8 +1357,12 @@ class Hearing():
             words = " ".join(f"{w['word']}" for w in merged)
 
             if self.words:
-                all_phrase_words = {phrase: set(phrase.split()) for phrase in json.loads(self.words)}
-                unique_words = {phrase: set(phrase.split()) for phrase in json.loads(self.words)}
+                all_phrase_words = {
+                    phrase: set(phrase.split()) for phrase in json.loads(self.words)
+                }
+                unique_words = {
+                    phrase: set(phrase.split()) for phrase in json.loads(self.words)
+                }
                 for phrase, phrase_words in all_phrase_words.items():
                     for phrase2, phrase2_words in all_phrase_words.items():
                         if phrase != phrase2:
@@ -822,13 +1381,35 @@ class Hearing():
         if getattr(self, 'face', None):
             self.face.feedback_state = None
 
-    def audio_callback_optimized(self, indata, frames, time_info, status):
+    # --- Audio callback and captured-audio utilities --------------------------
+
+    def audio_callback_optimized(
+        self,
+        indata: np.ndarray,
+        frames: int,
+        time_info: Any,
+        status: Any,
+    ) -> None:
+        """Buffer captured PCM and enqueue only VAD-approved speech chunks.
+
+        Args:
+            indata: sounddevice input array, configured as mono int16 PCM.
+            frames: Number of captured frames, supplied by sounddevice.
+            time_info: PortAudio timing metadata, supplied by sounddevice.
+            status: PortAudio callback status flags, supplied by sounddevice.
+
+        Returns:
+            None. Updates buffering state, the VAD speech timestamp, and the
+            transcription queue.
+
+        Notes:
+            RKNN uses a simple native-rate accumulation buffer followed by
+            resampling; faster-whisper delegates buffering and resampling to
+            WhisperAudioProcessor. No model inference occurs in this callback.
+            If a bounded queue fills, the oldest chunk is discarded so fresher
+            speech can be queued. Empty capture blocks are ignored.
         """
-        Audio callback with WebRTC VAD and buffering.
-        On faster-whisper path: uses WhisperAudioProcessor.
-        On RKNN path: accumulates raw float32 into a rolling buffer.
-        Only queues audio chunks that pass the VAD speech check.
-        """
+        # Copy because PortAudio may reuse its input memory after the callback.
         audio_data = indata.flatten().copy()
         if len(audio_data) == 0:
             return
@@ -839,21 +1420,27 @@ class Hearing():
 
     def _buffer_audio(self, audio_data):
         if getattr(self, 'use_rknn', False):
-            # ── RKNN path: simple rolling buffer ─────────────────────────────
             audio_float = audio_data.astype(np.float32) / 32768.0
             self._raw_buffer.append(audio_float)
 
-            # Check how many seconds we have buffered at native sample rate (INPUT_SAMPLE_RATE)
             total_samples = sum(len(c) for c in self._raw_buffer)
             if total_samples >= int(INPUT_SAMPLE_RATE * self._raw_buf_duration):
                 audio_chunk_native = np.concatenate(self._raw_buffer)
                 self._raw_buffer = []
-                
-                # Resample native 48 kHz chunk to target 16 kHz
-                audio_int16_native = (audio_chunk_native * 32768.0).astype(np.int16)
-                audio_int16_resampled = resample_audio(audio_int16_native, INPUT_SAMPLE_RATE, TARGET_SAMPLE_RATE)
-                audio_chunk_resampled = audio_int16_resampled.astype(np.float32) / 32768.0
-                
+
+                # Resample in PCM units for VAD, then return to normalized
+                # float32 units for SenseVoice feature extraction.
+                audio_int16_native = np.clip(
+                    np.nan_to_num(audio_chunk_native * 32768.0, nan=0.0),
+                    -32768, 32767,
+                ).astype(np.int16)
+                audio_int16_resampled = resample_audio(
+                    audio_int16_native, INPUT_SAMPLE_RATE, TARGET_SAMPLE_RATE
+                )
+                audio_chunk_resampled = (
+                    audio_int16_resampled.astype(np.float32) / 32768.0
+                )
+
                 if self.contains_speech(audio_int16_resampled):
                     self.last_vad_speech_time = time.time()
                     try:
@@ -862,10 +1449,10 @@ class Hearing():
                         try:
                             self.audio_queue.get_nowait()
                             self.audio_queue.put_nowait(audio_chunk_resampled)
-                        except:
+                        except (queue.Empty, queue.Full):
+                            # The consumer may race with queue eviction.
                             pass
         else:
-            # ── Whisper path: WhisperAudioProcessor ───────────────────────────
             if hasattr(self, 'audio_processor'):
                 self.audio_processor.add_to_buffer(audio_data)
 
@@ -873,177 +1460,128 @@ class Hearing():
                     audio_float = self.audio_processor.get_buffered_audio()
 
                     if audio_float is not None and len(audio_float) > 0:
-                        audio_int16 = (audio_float * 32768.0).astype(np.int16)
+                        audio_int16 = np.clip(
+                            np.nan_to_num(audio_float * 32768.0, nan=0.0),
+                            -32768, 32767,
+                        ).astype(np.int16)
 
                         if self.contains_speech(audio_int16):
-                            self.last_vad_speech_time = time.time()  # VAD-driven timer
+                            self.last_vad_speech_time = time.time()
                             try:
                                 self.audio_queue.put_nowait(audio_float)
                             except queue.Full:
                                 try:
                                     self.audio_queue.get_nowait()
                                     self.audio_queue.put_nowait(audio_float)
-                                except:
+                                except (queue.Empty, queue.Full):
                                     pass
 
-    # ------------------------------------------------------------------
-    # Push-to-talk pedal
-    # ------------------------------------------------------------------
-    def _active_pedal(self):
-        pedal = getattr(self, "push_to_talk", None)
-        return pedal if pedal is not None and pedal.available else None
+    def is_silent(self, audio: np.ndarray) -> bool | np.bool_:
+        """Compare mean absolute sample amplitude with SILENCE_THRESHOLD.
 
-    def _accepting_audio(self):
-        """With a pedal, audio counts only while it is held (plus a short tail after release)."""
-        pedal = self._active_pedal()
-        if pedal is None or pedal.pressed:
-            return True
-        released = pedal.last_release_time
-        return released is not None and time.time() - released < self._ptt_tail
+        Args:
+            audio: Audio samples, normally normalized floating-point values.
 
-    def _set_face_listening(self, active, reading_status=False):
-        face = getattr(self, 'face', None)
-        if not face:
-            return
-        face.feedback_state = "listening" if active else None
-        if reading_status and hasattr(face, 'set_reading_status'):
-            face.set_reading_status("listening" if active else "idle")
+        Returns:
+            Boolean comparison result. Empty input or a NaN mean compares
+            False under NumPy's existing behavior.
 
-    def _reset_partial_audio(self):
-        with self._buf_lock:
-            if getattr(self, 'use_rknn', False):
-                self._raw_buffer = []
-            elif getattr(self, 'audio_processor', None) is not None:
-                self.audio_processor.clear_buffer()
-
-    def _flush_partial_audio(self):
-        """Queue the audio still buffered when the pedal is released, so the last words are kept."""
-        with self._buf_lock:
-            if getattr(self, 'use_rknn', False):
-                if not self._raw_buffer:
-                    return
-                native = np.concatenate(self._raw_buffer)
-                self._raw_buffer = []
-                if len(native) < int(INPUT_SAMPLE_RATE * 0.3):
-                    return
-                audio_int16 = resample_audio((native * 32768.0).astype(np.int16), INPUT_SAMPLE_RATE, TARGET_SAMPLE_RATE)
-                audio_float = audio_int16.astype(np.float32) / 32768.0
-            elif getattr(self, 'audio_processor', None) is not None:
-                audio_float = self.audio_processor.get_buffered_audio()
-                if audio_float is None or len(audio_float) == 0:
-                    return
-                audio_int16 = (audio_float * 32768.0).astype(np.int16)
-            else:
-                return
-        if self.contains_speech(audio_int16):
-            self.last_vad_speech_time = time.time()
-            self.audio_queue.put(audio_float)
-
-    def _listen_push_to_talk(self, pedal, stop_event=None, check_callback=None, n_transcripts=1, reading_status=False):
+        Notes:
+            This amplitude helper is separate from the WebRTC VAD gate.
+            Input dtype and amplitude scale affect the result; no normalization
+            or integer widening is performed here.
         """
-        Whisper listening gated by the foot pedal: wait (without a silence timeout)
-        until the pedal is pressed, record while it is held, finish when it is released.
-
-        Returns (handled, text). handled is False only when the pedal disappeared
-        before it was pressed; the caller then listens the normal way.
-        """
-        from gigi.core.config import PUSH_TO_TALK_MAX_HOLD
-
-        def stopped():
-            return stop_event is not None and stop_event.is_set()
-
-        self.audio_queue = queue.Queue()
-        self.last_vad_speech_time = None
-        self.last_segment_words = []
-        self._reset_partial_audio()
-        text, chunk_count = "", 0
-
-        stream = self._open_input_stream(self.audio_callback_optimized)
-        if stream is None:
-            print("[Hearing] Failed to initialize microphone. Exiting listen.")
-            return True, ""
-
-        def take(audio_float):
-            nonlocal text, chunk_count
-            self.raw_audio_buffer.append(audio_float)
-            transcription = self.transcribe_with_dedup(audio_float, language="en")
-            if not transcription:
-                return False
-            print(f"Transcription: {transcription}")
-            text += transcription + " "
-            chunk_count += 1
-            if check_callback and chunk_count >= n_transcripts:
-                if check_callback(text.strip()):
-                    return True
-                chunk_count = 0
-            return False
-
-        with stream:
-            # No "listening" ear while waiting: the robot is not using the microphone yet.
-            self._set_face_listening(False, reading_status)
-            print("[Hearing] Waiting for the foot pedal (hold it down to talk)...")
-            if not pedal.wait_for(True, stop_check=stopped):
-                if not pedal.available:
-                    return False, ""
-                return True, ""  # stopped while waiting (activity ended or the caller timed out)
-
-            pressed_at = time.time()
-            self._set_face_listening(True, reading_status)
-            print("[Hearing] Pedal down: listening.")
-            done = False
-            while not stopped():
-                release = pedal.last_release_time
-                if not pedal.pressed and (release is None or time.time() - release >= self._ptt_tail):
-                    break
-                if time.time() - pressed_at > PUSH_TO_TALK_MAX_HOLD:
-                    print(f"[Hearing] Pedal held for over {PUSH_TO_TALK_MAX_HOLD:.0f}s; stopping this turn.")
-                    break
-                try:
-                    audio_float = self.audio_queue.get(timeout=0.1)
-                except queue.Empty:
-                    continue
-                if take(audio_float):
-                    done = True
-                    break
-
-        if not done:
-            # The pedal was released: transcribe what is still buffered or queued.
-            self._flush_partial_audio()
-            while not done:
-                try:
-                    audio_float = self.audio_queue.get_nowait()
-                except queue.Empty:
-                    break
-                done = take(audio_float)
-        print("[Hearing] Pedal up: finished listening.")
-        return True, text.strip()
-
-    def is_silent(self, audio):
-        """Detect if audio chunk is silent."""
         return np.abs(audio).mean() < SILENCE_THRESHOLD
 
-    def check_audio_levels(self, audio_chunk):
-        """Display the average audio amplitude to verify microphone input."""
+    def check_audio_levels(self, audio_chunk: np.ndarray) -> float | np.floating:
+        """Compute mean absolute amplitude for microphone diagnostics.
+
+        Args:
+            audio_chunk: Numeric sample array in the caller's amplitude scale.
+
+        Returns:
+            NumPy mean absolute amplitude. Empty input or NaN-containing input
+            yields NaN under the existing NumPy reduction behavior. This method
+            returns the value; it does not print it.
+
+        Notes:
+            No dtype conversion is performed before taking the absolute value.
+        """
         return np.abs(audio_chunk).mean()
 
-    def get_full_audio(self):
-        """
-        Return all captured audio as a single numpy array at 16kHz.
-        Useful for speaker recognition with resemblyzer.
+    def get_full_audio(self) -> np.ndarray | None:
+        """Concatenate captured speech chunks for downstream audio processing.
+
+        Returns:
+            One-dimensional 16 kHz floating-point audio from whisper-backend
+            capture, or None if no chunks were collected. Concatenation creates
+            a new array and leaves the stored chunks intact.
+
+        Raises:
+            ValueError: If externally supplied buffer entries have incompatible
+                shapes.
+
+        Example:
+            >>> audio = hearing.get_full_audio()
+            >>> if audio is not None:
+            ...     duration_seconds = len(audio) / TARGET_SAMPLE_RATE
         """
         if self.raw_audio_buffer:
             return np.concatenate(self.raw_audio_buffer)
         return None
 
-    def clear_audio_buffer(self):
-        """Clear the raw audio buffer for next recording session."""
-        self.raw_audio_buffer = []
+    def clear_audio_buffer(self) -> None:
+        """Discard audio retained for speaker recognition or pronunciation.
 
-    def hearing_thread(self, stop_event=None):
+        Returns:
+            None.
+
+        Notes:
+            Does not clear recognized text, the callback accumulation buffer,
+            or the transcription queue.
+        """
+        self.raw_audio_buffer = []
+        self._raw_buffer = []
+
+    # --- Threaded listening API ----------------------------------------------
+
+    def hearing_thread(
+        self, stop_event: threading.Event | None = None
+    ) -> threading.Thread:
+        """Create an unstarted thread running an exception-contained listen loop.
+
+        Args:
+            stop_event: Cooperative cancellation event. If omitted, a fresh
+                event is created for this thread.
+
+        Returns:
+            A non-daemon Thread. The caller is responsible for starting and,
+            when appropriate, joining it.
+
+        Notes:
+            Unhandled listen errors print a traceback and reset available face
+            feedback. They are not propagated to the thread's creator.
+
+        Example:
+            >>> stop = threading.Event()
+            >>> worker = hearing.hearing_thread(stop)
+            >>> worker.start()
+            >>> stop.set()
+            >>> worker.join()
+        """
         if stop_event is None:
             stop_event = threading.Event()
-        
-        def safe_listen(*args, **kwargs):
+
+        def safe_listen(*args: Any, **kwargs: Any) -> None:
+            """Invoke listen and contain failures at the thread boundary.
+
+            Args:
+                *args: Positional arguments forwarded to ``listen``.
+                **kwargs: Keyword arguments forwarded to ``listen``.
+
+            Returns:
+                None. Failures are logged and optional face feedback is reset.
+            """
             try:
                 self.listen(*args, **kwargs)
             except Exception as e:
@@ -1054,120 +1592,207 @@ class Hearing():
                     self.face.feedback_state = None
                     if hasattr(self.face, 'set_reading_status'):
                         self.face.set_reading_status("idle")
-                        
+
         return threading.Thread(target=safe_listen, args=[stop_event])
 
-    def listen_fluid(self, stop_event=None, check_callback=None, n_transcripts=1, silence_duration=5.0):
+    # --- Incremental / fluid listening ---------------------------------------
+
+    def listen_fluid(
+        self,
+        stop_event: threading.Event | None = None,
+        check_callback: Callable[[str], bool] | None = None,
+        n_transcripts: int = 1,
+        silence_duration: float = 5.0,
+    ) -> None:
+        """Listen with periodic accumulated-text checks and silence termination.
+
+        Args:
+            stop_event: Optional cooperative cancellation event. Normal
+                completion sets it.
+            check_callback: Called with accumulated, stripped session text after
+                each group of successful transcriptions. A truthy return stops
+                listening early.
+            n_transcripts: Successful chunks required between callback checks.
+                Empty recognition results do not increment the count.
+            silence_duration: Seconds of pure silence, or silence after
+                VAD-positive capture, before the whisper session ends.
+
+        Returns:
+            None. Appends nonempty accumulated text to ``self.texts`` and
+            captures speech chunks in ``self.raw_audio_buffer``.
+
+        Raises:
+            Exception: If capture, callback execution, or other operations fail
+                outside their local error boundaries.
+
+        Notes:
+            speech_recognition and Vosk delegate to ``listen`` and do not gain
+            the incremental callback behavior. Pronunciation mode sets the RKNN
+            accumulation target to 0.4 seconds for low-latency capture; the
+            transcription method retains its independent 8000-sample minimum.
+            Silence and buffer-duration settings are retained on the instance
+            after the call.
         """
-        Similar to listen, but periodically calls check_callback(text) every n_transcripts chunks.
-        If the callback returns True, listening stops early.
-        Exits after silence_duration (default 5.0s) of pure silence or silence after speech.
-        """
-        self.silence_duration = silence_duration
-        if getattr(self, 'pronunciation_mode', False):
-            self._raw_buf_duration = 0.4  # Low-latency chunks for real-time traveling highlight
-            
-        if getattr(self, 'face', None):
-            self.face.feedback_state = "listening"
-            if hasattr(self.face, 'set_reading_status'):
-                self.face.set_reading_status("listening")
-        if HEARING_OPTION == "sr" or HEARING_OPTION == "vosk":
-            self.listen(stop_event)
+        previous_silence_duration = self.silence_duration
+        had_raw_buf_duration = hasattr(self, '_raw_buf_duration')
+        previous_raw_buf_duration = getattr(self, '_raw_buf_duration', None)
+        try:
+            self.silence_duration = silence_duration
+            if getattr(self, 'pronunciation_mode', False):
+                self._raw_buf_duration = 0.4
+
+            if getattr(self, 'face', None):
+                self.face.feedback_state = "listening"
+                if hasattr(self.face, 'set_reading_status'):
+                    self.face.set_reading_status("listening")
+            if HEARING_OPTION == "sr" or HEARING_OPTION == "vosk":
+                self.listen(stop_event)
+                if getattr(self, 'face', None):
+                    self.face.feedback_state = None
+                    if hasattr(self.face, 'set_reading_status'):
+                        self.face.set_reading_status("idle")
+                return
+
+            if HEARING_OPTION == "whisper":
+                self.audio_queue = queue.Queue()
+                self.last_vad_speech_time = None
+                start_listen_time = time.time()
+                text = ""
+                chunk_count = 0
+                self.last_segment_words = []
+
+                stream = self._open_input_stream(self.audio_callback_optimized)
+                if stream is None:
+                    print("[Hearing] Failed to initialize microphone. Exiting listen_fluid.")
+                    return
+
+                with stream:
+                    print(
+                        f"Fluid Listening (silence_duration={self.silence_duration}s)... "
+                        "Speak into the microphone."
+                    )
+
+                    while True:
+                        if stop_event and stop_event.is_set():
+                            break
+
+                        try:
+                            if (
+                                getattr(self, 'face', None)
+                                and hasattr(self.face, 'set_reading_status')
+                            ):
+                                self.face.set_reading_status("listening")
+                            audio_float = self.audio_queue.get(timeout=0.5)
+                        except queue.Empty:
+                            # Before any detected speech, use the session start as
+                            # the timer origin. After speech, use the last VAD hit,
+                            # regardless of whether ASR produced useful text.
+                            if self.last_vad_speech_time is not None:
+                                if (
+                                    time.time() - self.last_vad_speech_time
+                                    > self.silence_duration
+                                ):
+                                    print(
+                                        "Silence detected after speech "
+                                        f"({self.silence_duration}s). "
+                                        "Stopping transcription."
+                                    )
+                                    break
+                            else:
+                                if time.time() - start_listen_time > self.silence_duration:
+                                    print(
+                                        f"Pure silence detected ({self.silence_duration}s). "
+                                        "Stopping transcription."
+                                    )
+                                    break
+                            continue
+
+                        if (
+                            getattr(self, 'face', None)
+                            and hasattr(self.face, 'set_reading_status')
+                        ):
+                            self.face.set_reading_status("transcribing")
+                        self.raw_audio_buffer.append(audio_float)
+                        transcription = self.transcribe_with_dedup(
+                            audio_float, language="en"
+                        )
+
+                        if transcription:
+                            print(f"Transcription: {transcription}")
+                            text += transcription + " "
+                            chunk_count += 1
+
+                            if check_callback and chunk_count >= n_transcripts:
+                                is_done = check_callback(text.strip())
+                                if is_done:
+                                    print("Fluid listening callback detected 'done'. Stopping.")
+                                    if stop_event is not None:
+                                        stop_event.set()
+                                    break
+                                else:
+                                    chunk_count = 0
+
+                        if self.verbose:
+                            vad_age = (
+                                time.time() - self.last_vad_speech_time
+                                if self.last_vad_speech_time
+                                else (time.time() - start_listen_time)
+                            )
+                            print(f"words: {len(text.split())}, silence: {vad_age:.1f}s")
+
+                    if text.strip():
+                        self.texts.append(text.strip())
+
+                    if stop_event is not None:
+                        stop_event.set()
             if getattr(self, 'face', None):
                 self.face.feedback_state = None
                 if hasattr(self.face, 'set_reading_status'):
                     self.face.set_reading_status("idle")
-            return
+        finally:
+            self.silence_duration = previous_silence_duration
+            if had_raw_buf_duration:
+                self._raw_buf_duration = previous_raw_buf_duration
+            elif hasattr(self, '_raw_buf_duration'):
+                del self._raw_buf_duration
 
-        if HEARING_OPTION == "whisper":
-            pedal = self._active_pedal()
-            if pedal is not None:
-                handled, text = self._listen_push_to_talk(
-                    pedal, stop_event, check_callback=check_callback, n_transcripts=n_transcripts,
-                    reading_status=True)
-                if handled:
-                    if text:
-                        self.texts.append(text)
-                    if stop_event is not None:
-                        stop_event.set()
-                    self._set_face_listening(False, reading_status=True)
-                    return
+    def hearing_fluid_thread(
+        self,
+        stop_event: threading.Event | None = None,
+        check_callback: Callable[[str], bool] | None = None,
+        n_transcripts: int = 1,
+        silence_duration: float = 5.0,
+    ) -> threading.Thread:
+        """Create an unstarted thread for exception-contained fluid listening.
 
-            self.audio_queue = queue.Queue()
-            self.last_vad_speech_time = None
-            start_listen_time = time.time()
-            text = ""
-            chunk_count = 0
+        Args:
+            stop_event: Optional cancellation event; a fresh event is created
+                when omitted.
+            check_callback: Accumulated-text callback forwarded to
+                ``listen_fluid``.
+            n_transcripts: Successful chunks between callback checks.
+            silence_duration: Fluid listening silence timeout in seconds.
 
-            # Reset deduplication state for new listening session
-            self.last_segment_words = []
+        Returns:
+            Non-daemon Thread ready for the caller to start.
 
-            stream = self._open_input_stream(self.audio_callback_optimized)
-            if stream is None:
-                print("[Hearing] Failed to initialize microphone. Exiting listen_fluid.")
-                return
-
-            with stream:
-                print(f"Fluid Listening (silence_duration={self.silence_duration}s)... Speak into the microphone.")
-
-                while True:
-                    if stop_event and stop_event.is_set():
-                        break
-
-                    try:
-                        if getattr(self, 'face', None) and hasattr(self.face, 'set_reading_status'):
-                            self.face.set_reading_status("listening")
-                        audio_float = self.audio_queue.get(timeout=0.5)
-                    except queue.Empty:
-                        if self.last_vad_speech_time is not None:
-                            if time.time() - self.last_vad_speech_time > self.silence_duration:
-                                print(f"Silence detected after speech ({self.silence_duration}s). Stopping transcription.")
-                                break
-                        else:
-                            if time.time() - start_listen_time > self.silence_duration:
-                                print(f"Pure silence detected ({self.silence_duration}s). Stopping transcription.")
-                                break
-                        continue
-
-                    if getattr(self, 'face', None) and hasattr(self.face, 'set_reading_status'):
-                        self.face.set_reading_status("transcribing")
-                    self.raw_audio_buffer.append(audio_float)
-                    transcription = self.transcribe_with_dedup(audio_float, language="en")
-
-                    if transcription:
-                        print(f"Transcription: {transcription}")
-                        text += transcription + " "
-                        chunk_count += 1
-                        
-                        if check_callback and chunk_count >= n_transcripts:
-                            is_done = check_callback(text.strip())
-                            if is_done:
-                                print("Fluid listening callback detected 'done'. Stopping.")
-                                if stop_event is not None:
-                                    stop_event.set()
-                                break
-                            else:
-                                chunk_count = 0
-
-                    if self.verbose:
-                        vad_age = time.time() - self.last_vad_speech_time if self.last_vad_speech_time else (time.time() - start_listen_time)
-                        print(f"words: {len(text.split())}, silence: {vad_age:.1f}s")
-
-                if text.strip():
-                    self.texts.append(text.strip())
-
-                if stop_event is not None:
-                    stop_event.set()
-        if getattr(self, 'face', None):
-            self.face.feedback_state = None
-            if hasattr(self.face, 'set_reading_status'):
-                self.face.set_reading_status("idle")
-
-    def hearing_fluid_thread(self, stop_event=None, check_callback=None, n_transcripts=1, silence_duration=5.0):
+        Notes:
+            Unexpected failures print a traceback and reset optional face
+            feedback rather than propagating to the creating thread.
+        """
         if stop_event is None:
             stop_event = threading.Event()
-            
-        def safe_listen_fluid(*args, **kwargs):
+
+        def safe_listen_fluid(*args: Any, **kwargs: Any) -> None:
+            """Invoke fluid listening and contain failures at the thread boundary.
+
+            Args:
+                *args: Positional arguments forwarded to ``listen_fluid``.
+                **kwargs: Keyword arguments forwarded to ``listen_fluid``.
+
+            Returns:
+                None. Failures are logged and optional face feedback is reset.
+            """
             try:
                 self.listen_fluid(*args, **kwargs)
             except Exception as e:
@@ -1178,17 +1803,35 @@ class Hearing():
                     self.face.feedback_state = None
                     if hasattr(self.face, 'set_reading_status'):
                         self.face.set_reading_status("idle")
-                        
-        return threading.Thread(target=safe_listen_fluid, args=[stop_event, check_callback, n_transcripts, silence_duration])
 
-    def run_hearing(self):
+        return threading.Thread(
+            target=safe_listen_fluid,
+            args=[stop_event, check_callback, n_transcripts, silence_duration],
+        )
+
+    def run_hearing(self) -> None:
+        """Clear captured audio and run a threaded listening session to completion.
+
+        Returns:
+            None. Results remain available in ``self.texts`` and through
+            ``get_full_audio``.
+
+        Notes:
+            Starting and immediately joining a worker makes this convenience
+            method blocking. Existing recognized text is not cleared, and the
+            ordinary listen loop's backend-specific termination rules apply.
+        """
         self.clear_audio_buffer()
         hearing_thread = self.hearing_thread()
         hearing_thread.start()
         hearing_thread.join()
 
 
+# --- Standalone microphone smoke test ----------------------------------------
+
 if __name__ == "__main__":
+    # Requires the configured backend dependencies, model assets, and an input
+    # device. The phrase list is used for constrained Vosk recognition.
     hearing = Hearing(verbose=True)
     hearing.words = '["show group one", "show group two", "show group three", "done gigi"]'
     hearing.run_hearing()

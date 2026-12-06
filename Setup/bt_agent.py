@@ -2,11 +2,40 @@
 import sys
 import os
 import re
+import glob
 import subprocess
 import threading
 import time
 
 PIN_CODE = os.environ.get("GIGI_BT_PIN", "198420")
+
+
+def get_bt_name() -> str:
+    bt_name = os.environ.get("GIGI_BT_NAME")
+    if bt_name:
+        return bt_name
+
+    try:
+        src_dir = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "src")
+        )
+        if src_dir not in sys.path:
+            sys.path.insert(0, src_dir)
+
+        from gigi.hardware.identity import get_robot_bt_name
+
+        return get_robot_bt_name()
+    except Exception:
+        return "gigi"
+
+
+def set_led_heartbeat():
+    for led_path in glob.glob("/sys/class/leds/*"):
+        try:
+            with open(os.path.join(led_path, "trigger"), "w") as trigger_file:
+                trigger_file.write("heartbeat\n")
+        except OSError:
+            pass
 
 
 def read_output(process):
@@ -16,6 +45,7 @@ def read_output(process):
     trusted_macs = set()
     mac_pattern = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
     state_pattern = re.compile(r"\bpaired:\s+yes\b", re.IGNORECASE)
+    connected_pattern = re.compile(r"\bconnected:\s+yes\b", re.IGNORECASE)
 
     try:
         while True:
@@ -32,7 +62,10 @@ def read_output(process):
             line_buffer += chunk
             if chunk in (b"\n", b"\r"):
                 line_str = line_buffer.decode('utf-8', errors='ignore')
-                if state_pattern.search(line_str):
+                paired = state_pattern.search(line_str)
+                if paired or connected_pattern.search(line_str):
+                    set_led_heartbeat()
+                if paired:
                     mac_match = mac_pattern.search(line_str)
                     if mac_match:
                         mac = mac_match.group(0)
@@ -94,6 +127,9 @@ def main():
     print("      Gigi Headless Auto-Pairing Bluetooth Agent")
     print("="*60)
 
+    bt_name = get_bt_name()
+    print(f"[*] Bluetooth name: {bt_name}")
+
     # Register the desired agent at startup on BlueZ 5.64.
     # Use stdbuf to disable stdout/stderr buffering in bluetoothctl.
     cmd = [
@@ -123,7 +159,7 @@ def main():
 
     commands = [
         "power on",
-        "system-alias orangepi5pro",
+        f"system-alias {bt_name}",
         "discoverable-timeout 0",
         "discoverable on",
         "pairable on",

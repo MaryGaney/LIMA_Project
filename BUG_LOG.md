@@ -115,6 +115,7 @@ This file tracks all bugs encountered and resolved within this project. Each ent
 ### [BUG-261007-24] 2026-10-07 | `pyproject.toml`
 - **Bug**: Optional tool dependencies `pyzbar` and `resemblyzer` were undeclared in the project package configuration.
 - **Solution**: Added `verification` and `speaker_recognition` optional dependency groups to `pyproject.toml`.
+
 ### [BUG-261007-25] 2026-10-07 | `Setup/bt_agent.py`
 - **Bug**: Bluetooth auto-pairing failed with smartphones during Secure Simple Pairing (SSP) because the agent declared capability `KeyboardOnly`, causing phones to generate and display a random 6-digit passkey while `bt_agent.py` blindly submitted the hardcoded PIN `198420`.
 - **Solution**: Changed agent capability to `NoInputNoOutput` so BlueZ negotiates headless "Just Works" pairing without passkey entry mismatches.
@@ -251,4 +252,98 @@ This file tracks all bugs encountered and resolved within this project. Each ent
 - **Bug**: After sanitizing `/var/lib/bluetooth/*` and reloading `BCM4345C5.hcd` firmware via `brcm_patchram_plus`, the Bluetooth controller advertised its hardware firmware default name (`BCM4345C5 Ampak_CL1...`) instead of `orangepi5pro`.
 - **Solution**: Added `hciconfig hci0 name orangepi5pro` in `start_bluetooth_hub.sh` and `system-alias orangepi5pro` in `bt_agent.py` during adapter initialization.
 
+### [BUG-261015-01] 2026-10-15 | `tools/repair_disk1_gpt.py` & `gigi_golden_20261014.img.gz`
+- **Bug**: Shrinking the 64 GB eMMC image left `FirstUsableLBA = 2048` in the GPT header, causing Rockchip U-Boot's `last_usable_lba` auto-repair to rewrite `PartitionEntryLBA = FirstUsableLBA - 32 = 2016` (pointing the Linux kernel at zeroed sectors instead of LBA 2), while `verify_device()` rejected Windows removable USB disk handles that report `PartitionNumber = 0`.
+- **Solution**: Patched the Primary and Backup GPT headers to `FirstUsableLBA = 34`, `PartitionEntryLBA = 2`, and `LastUsableLBA = total_sectors - 34`, and updated `verify_device()` in `tools/repair_disk1_gpt.py` to accept `PartitionNumber in (0, 0xFFFFFFFF)` with graceful volume-lock handling for unmounted Linux partitions.
 
+### [BUG-261015-02] 2026-10-15 | `src/gigi/hardware/identity.py`, `Setup/start_bluetooth_hub.sh`, `Setup/bt_agent.py`, `src/gigi/activities/alive_mode/alive_mode.py`, & `src/gigi/core/daemon.py`
+- **Bug**: All robots cloned from the factory image advertised the identical hardcoded Bluetooth name (`orangepi5pro`), making multiple robots indistinguishable in a classroom.
+- **Solution**: Implemented deterministic hardware-serial Bluetooth naming (`gigi-XXX`) in `src/gigi/hardware/identity.py`, configured `alive_mode.py` to vocally announce the 3-digit Bluetooth ID on wakeup until the first successful connection updates `ANNOUNCE_BT_ID_ON_WAKEUP = False`, and added an `IDENTIFY` wave command and UI button.
+
+### [BUG-261015-03] 2026-10-15 | `src/gigi/hardware/identity.py`, `Setup/start_bluetooth_hub.sh`, `Setup/orangepi-hardware-optimization`, & `tools/patch_golden_image.py`
+- **Bug**: All cloned Orange Pi 5 Pro boards loaded `BCM4345C5` Bluetooth firmware without `--bd_addr` (sharing a single default Broadcom MAC address that caused phones to display cached `orangepiPro` scan names), while `tools/patch_golden_image.py` only traced `pwrite64` and missed `debugfs`'s `lseek`+`write` Primary Superblock update.
+- **Solution**: Added deterministic per-board Bluetooth MAC generation (`get_robot_bt_mac()`, `43:45:C5:XX:YY:ZZ`) passed via `--bd_addr` to `brcm_patchram_plus` without `/dev/ttyS9` UART contention, and explicitly included the Primary Superblock, Group Descriptor Table, and clean Journal Superblock in `tools/patch_golden_image.py`.
+
+### [BUG-261015-04] 2026-10-15 | `Setup/orangepi-hardware-optimization`, `Setup/start_bluetooth_hub.sh`, & `/etc/systemd/system/gigi-bluetooth.service`
+- **Bug**: Skipping `brcm_patchram_plus` in `orangepi-hardware-optimization` or delaying `modprobe bluetooth` inside backgrounded `prepare_board &` caused `bluetooth.service` (`ConditionPathIsDirectory=/sys/class/bluetooth`) and `gigi-bluetooth.service` (`Requires=bluetooth.service`) to be skipped at boot, while `start_bluetooth_hub.sh` killed `orangepi-hardware-optimization`'s in-progress `brcm_patchram_plus` firmware download on `/dev/ttyS9` whenever `resize2fs` was skipped on already-expanded partitions.
+- **Solution**: Loaded `modprobe bluetooth` synchronously in `orangepi-hardware-optimization` before `prepare_board &`, changed `gigi-bluetooth.service` to `Wants=bluetooth.service`, waited up to 12 seconds in `start_bluetooth_hub.sh` for `hci0` to register before checking `CURRENT_BT_MAC`, and added a rapid 10 Hz onboard LED strobe readiness indicator.
+
+### [BUG-261015-05] 2026-10-15 | `tools/patch_golden_image.py` & `inspect_emmc.bat`
+- **Bug**: Applying partial ext4 sector patches onto an eMMC that had already booted and replayed its 128 MB ext4 journal left the eMMC filesystem inconsistent with `initramfs` `e2fsck -p` (setting `s_state = 3` and halting boot at `3.47s`), while future `2026` superblock timestamps triggered forced fsck checks against the Orange Pi's `2021-01-01` hardware RTC reset time.
+- **Solution**: Normalized the golden image's ext4 superblock timestamps (`s_mtime`, `s_wtime`, `s_lastcheck`) to `1609459200` (`2021-01-01 00:00:00 UTC`) with `/etc/e2fsck.conf` (`broken_system_clock = 1`) in `tools/patch_golden_image.py`, and updated `inspect_emmc.bat` to stream the full unbooted `gigi_golden_20261014.img` to `PhysicalDrive1` via `flash_emmc.py` followed by `repair_disk1_gpt.py`.
+
+### [BUG-261015-06] 2026-10-15 | `Setup/start_bluetooth_hub.sh` & `src/gigi/core/daemon.py`
+- **Bug**: On first boot of a newly cloned eMMC, `lightdm` generated `/home/orangepi/.Xauthority` for `orangepi5pro/unix:0` before `start_bluetooth_hub.sh` changed the system hostname to `gigi-XXX`, causing `xset q` in `daemon.py` (`ambient_bootstrap`) to fail X11 authentication (`Invalid MIT-MAGIC-COOKIE-1 key`) and preventing `alive_mode.py` from starting.
+- **Solution**: Added automatic Xauthority hostname synchronization in both `Setup/start_bluetooth_hub.sh` and `src/gigi/core/daemon.py` (`sync_xauthority_hostname()`) to copy the display `:0` `MIT-MAGIC-COOKIE-1` token to `<current-hostname>/unix:0` and enable local access via `xhost +local:`.
+
+### [BUG-261016-01] 2026-10-16 | `src/gigi/activities/werewolf_peer/werewolf_peer.py` & `src/gigi/cli.py`
+- **Bug**: `GigiLiveObservationSource.__init__()` omitted the required `seed` argument when calling `ObservationSource.__init__()`, `play_werewolf_peer()` returned unserialized `SocialVLAActionRecord` dataclasses that raised `TypeError` in `json.dumps()`, and `cmd_run()` in `cli.py` treated `scan_files()`'s `(demos, scripts, zhennan)` return tuple as a dictionary.
+- **Solution**: Passed `(data_path, seed, bridge=bridge)` to `super().__init__()` in `GigiLiveObservationSource`, normalized `play_werewolf_peer()` output via `_jsonable(result)`, and unpacked `demos, _, _ = scan_files()` in `cmd_run()`.
+
+### [BUG-261019-01] 2026-10-19 | `src/gigi/core/remote_access.py`
+- **Bug**: `BluetoothSSHManager.enable()` called `listener.bind(("", channel))` on an `AF_BLUETOOTH` (`BTPROTO_RFCOMM`) socket, which raised `OSError: getsockaddrarg: bad bluetooth address` on Linux because BlueZ `str2ba()` requires a colon-separated MAC string (`socket.BDADDR_ANY`, `"00:00:00:00:00:00"`) rather than an empty string.
+- **Solution**: Updated `BluetoothSSHManager.enable()` to bind using `getattr(socket, "BDADDR_ANY", "00:00:00:00:00:00")` with a fallback to `("", channel)` and surfaced underlying OS socket errors in the result message.
+
+### [BUG-261019-02] 2026-10-19 | `src/gigi/core/remote_access.py` & `tools/bt_ssh.py`
+- **Bug**: Enabling Bluetooth SSH on `gigi-847` returned `"RFCOMM is unavailable on this platform"` because the robot daemon runs inside a standalone Python `.venv` compiled without `socket.AF_BLUETOOTH` headers (even though `/usr/bin/python3` supports `AF_BLUETOOTH`), and `enable_remote()` in `tools/bt_ssh.py` sent its command before `/dev/rfcomm0` entered raw mode, causing TTY echo concatenation with the daemon's `ready` JSON.
+- **Solution**: Added a managed `/usr/bin/python3` RFCOMM-to-TCP proxy subprocess fallback in `BluetoothSSHManager` when `.venv` lacks `AF_BLUETOOTH`, and updated `enable_remote()` in `tools/bt_ssh.py` to await the initial `ready` greeting and decode concatenated JSON frames via `JSONDecoder.raw_decode()`.
+
+### [BUG-261019-03] 2026-10-19 | `gigi-mobile-app/src/components/Planner/PlannerView.tsx` & `gigi-mobile-app/App.tsx`
+- **Bug**: Opening the "Lesson Planner" tab crashed React immediately with `TypeError: Cannot read properties of null (reading 'activity_title')` because `PlannerView.tsx` dereferenced `currentPlan.activity_title` while `currentPlan` was initialized to `null`, and `generateImageFor()` sent `response_format: 'b64_json'` and `size: '512x512'` to Azure `gpt-image-1` which rejected both with HTTP 400.
+- **Solution**: Added null-safe optional chaining (`currentPlan?.activity_title`) and `target_audience ?? grade_level` fallback in `PlannerView.tsx`, and updated `generateImageFor()` in `App.tsx` to omit `response_format` and use `1024x1024` for `gpt-image` deployments.
+
+### [BUG-261022-01] 2026-10-22 | Setup/start_bluetooth_hub.sh, src/gigi/core/daemon.py, tools/patch_golden_image.py | scope=infra
+- **Bug**: Golden image kept 1980x1200 boot video arg, set_monitor_config.sh HDMI-1 off autostart, and stale .Xauthority cookies blocking alive_mode.
+- **Solution**: Strip hardcoded HDMI video boot arg, scrub display-setup.desktop/displays.xml/.Xauthority, and sync Xauthority from /var/run/lightdm/root/:0 first.
+
+- **[BUG-261024-01]** [Scope: `src/gigi/expression/speech.py`, `Setup/start_bluetooth_hub.sh`, `/etc/asound.conf`] Audio output was silent on robots with HDMI displays (`HDMI-A-1` / `card 0: rockchiphdmi0`) or 3.5mm analog speakers (`card 2: rockchipes8388`) because `speech.py` and `/etc/asound.conf` hardcoded `AUDIODEV="hw:1,0"` (`rockchipdp0` USB-C DisplayPort, which is disconnected when using HDMI) and left `card 2` `Headphone` muted.
+  - **Solution**: Updated `Setup/start_bluetooth_hub.sh` to unmute `rockchipes8388` (`Headphone`, `Speaker`, `PCM`, `Output 1`, `Output 2` at 100%) and generate `/etc/asound.conf` (`pcm.gigi_out`) routing audio simultaneously to both the connected display (`hw:0,0` for HDMI or `hw:1,0` for DP) and the 3.5mm audio jack (`hw:2,0`), and updated `src/gigi/expression/speech.py` to auto-select `gigi_out` / connected display hardware with automatic device fallback.
+
+### [BUG-261027-01] 2026-10-27 | src/gigi/core/remote_access.py | scope=infra
+- **Bug**: NetworkManager hotspot left WPS enabled and did not re-up the connection after modifying WPA2 settings, causing Windows to prompt for a router PIN.
+- **Solution**: Set wps-method=1, pairwise/group=ccmp, pmf=1, and run nmcli connection up GigiHotspot so Windows prompts directly for the WPA2 password.
+
+### [BUG-261028-01] 2026-10-28 | src/gigi/hardware/motors.py | scope=infra
+- **Bug**: Physical Pins 3 & 5 (Assm_CIRCUIT.jpg) map to I2C1 (i2c1-m4), but orangepiEnv.txt had invalid RK3588 hdmi2-8k/hdmirx overlays and motors.py only opened bus 5.
+- **Solution**: Apply rk3588-i2c1-m4.dtbo, set overlays=i2c1-m4 i2c5-m3 in orangepiEnv.txt, and auto-probe I2C buses (1, 5) in PCA9685Controller.
+## [BUG-261028-02] UI Motor Calibration workflow returned 290..310 dummy template bounds on uncalibrated robots and lacked atomic worker synchronization
+- **Bug**: `calib_get` returned the uncalibrated `motorData_calibrated.example.json` dummy bounds (`min: 290, max: 310, center: 300`) and swapped channels when `motorData_calibrated.json` did not exist yet, causing UI jump/gesture tests to barely move, while `calib_wiggle`/`calib_test_gesture` workers were not atomically serialized with direct PWM commands.
+- **Solution**: Updated `calib_get` and `calib_save` in `src/gigi/core/daemon.py` to substitute `DEFAULT_MOTOR_MAP` working bounds when a joint still has uncalibrated `290..310` template dummy bounds, added `_exclusive_calib_control` and `_start_calib_worker` locking with duplicate-channel validation, and added a per-joint `Mark Verified` toggle in `MotorCalibrationView.tsx`.
+- **Freshness Scope**: `gigi/core/daemon.py`, `gigi-mobile-app/src/components/Calibration/MotorCalibrationView.tsx`
+
+
+### [BUG-261028-03] 2026-10-28 | `src/gigi/hardware/calibration.py` & `src/gigi/core/daemon.py` | scope=core
+- **Bug**: `DEFAULT_MOTOR_MAP` in `src/gigi/hardware/calibration.py` and `calib_scan` in `src/gigi/core/daemon.py` had Left and Right arm channels swapped (`left_shoulder=3, right_shoulder=2, left_elbow=14, right_elbow=15`) relative to the physical robot wiring and UI defaults.
+- **Solution**: Swapped `DEFAULT_MOTOR_MAP` and `calib_scan` mirrored pitch-signature assignments so Left Arm maps to `Shoulder CH 2 + Elbow CH 15` and Right Arm maps to `Shoulder CH 3 + Elbow CH 14`.
+
+### [BUG-261028-04] 2026-10-28 | `src/gigi/core/daemon.py`, `src/gigi/hardware/calibration.py`, `gigi-mobile-app/src/components/Calibration/MotorCalibrationView.tsx` | scope=core
+- **Bug**: Saving calibration after Auto-Detect Channels without manually clicking `Set Min/Center/Max` or `Mark Verified` on all 4 required joints left `calibrated: false` on untouched joints (`system_calibrated: false`), and `save_motor_calibration` did not `fsync` to physical eMMC before reboot.
+- **Solution**: Updated `handleConfirmSave`, `handleApplySuggestedChannels`, and `calib_save` to mark all non-dummy joints (`min != 290 or max != 310`) as `calibrated: true` upon explicit save unless explicitly unchecked, and added `f.flush()` + `os.fsync(f.fileno())` to `save_motor_calibration`.
+
+### [BUG-261028-05] 2026-10-28 | `src/gigi/core/daemon.py` | scope=core
+- **Bug**: Running any interactive calibration command (`calib_move`, `calib_wiggle`, `calib_test_gesture`, `calib_release`) called `_pause_for_interactive_calibration()`, which terminated `alive_mode.py` (`is_ambient=True`) and closed Gigi's face window on the robot screen.
+- **Solution**: Updated `_pause_for_interactive_calibration()` in `src/gigi/core/daemon.py` to only terminate foreground scripts (`not execution_manager.is_ambient`) while keeping the zero-motor-power ambient face loop running, and ensured `calib_save` resumes ambient mode if none is active.
+
+### [BUG-261031-01] 2026-10-31 | src/gigi/core/robot.py & src/gigi/perception/vision.py | scope=infra
+- **Bug**: lookat_something(what='motion') in Halloween never started Vision capture and Vision lacked frame-difference motion detection or calibration HUD.
+- **Solution**: Started Vision in lookat_something when inactive and added frame-delta motion detection with live on-screen and console calibration meters.
+
+### [BUG-261112-01] 2026-11-12 | gigi-mobile-app/tools/google_sheets_telemetry.gs | scope=infra
+- **Bug**: Apps Script without @OnlyCurrentDoc requested broad spreadsheets OAuth scope, triggering Google sensitive-scope block.
+- **Solution**: Added @OnlyCurrentDoc to restrict OAuth to spreadsheets.currentonly and added Firebase Realtime DB REST support in telemetry.ts.
+
+### [BUG-261120-01] 2026-11-20 | Setup/start_bluetooth_hub.sh | scope=infra
+- **Bug**: BlueZ 5.64 defaulted JustWorksRepairing to never, rejecting re-pairing from previously paired PCs with Authentication Failure (0x05).
+- **Solution**: Added JustWorksRepairing = always under [General] in /etc/bluetooth/main.conf generated by Setup/start_bluetooth_hub.sh.
+
+### [BUG-261121-01] 2026-11-21 | gigi-mobile-app/App.tsx | scope=ui
+- **Bug**: Web Serial disconnect skipped writer.releaseLock() on normal close and wasn't awaited before reconnect, causing port.open() failures.
+- **Solution**: Released writer lock in finally, awaited pending close before open, added 3x port.open() retry, cancellation token, and COM-port hint.
+
+### [BUG-261201-01] 2026-12-01 | gigi-mobile-app/App.tsx | scope=ui
+- **Bug**: BT auto-patch only fired on ready (skipping fallback connects), lacked sudo/os.sync, matched commented directives, and hid failures.
+- **Solution**: Triggered patch on any first daemon response via sudo+base64 Python with regex directive parsing, os.sync(), timeout, and Console logging.
+
+### [BUG-261201-02] 2026-12-01 | gigi-mobile-app/App.tsx, Setup/start_bluetooth_hub.sh, tools/bt_ssh.py | scope=ui
+- **Bug**: Web App BT auto-patch failed when bt_ssh was disabled, left bluetoothd unreloaded until reboot, and bt_ssh.py failed with WinError 1238.
+- **Solution**: Auto-enabled temporary bt_ssh before bt_shell patch, added bluetoothd reload banner + hub reload-on-change, pagehide cleanup, and WinError 1238 fallback.
