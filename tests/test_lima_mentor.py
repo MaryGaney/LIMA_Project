@@ -1,0 +1,614 @@
+"""
+Tests for LIMA peer-mentor features: data store lifecycle, safety triage, the check-in
+runner (with a fake robot), the LIMA web app, voice settings, and the LIMA face.
+
+All names are fictional. No robot hardware, audio, or network is used.
+"""
+
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = str(PROJECT_ROOT / "src")
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+
+from gigi.mentor import safety  # noqa: E402
+from gigi.mentor.checkin import CheckinRunner, parse_scale, parse_yesno  # noqa: E402
+from gigi.mentor.content import list_flows, load_config, load_flow  # noqa: E402
+from gigi.mentor.store import MentorStore  # noqa: E402
+
+
+class FakeIO:
+    """Scripted student: each listen() returns the next reply."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.said = []
+        self.rates = []
+
+    def say(self, text, muted=False):
+        self.said.append(text)
+
+    def listen(self):
+        return self.replies.pop(0) if self.replies else "stop"
+
+    def set_rate(self, rate):
+        self.rates.append(rate)
+
+
+class TempStoreCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = MentorStore(Path(self.tmp.name) / "lima.db")
+        self.config = load_config()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_flow(self, flow_id, replies, session=None, month=1):
+        """Run a check-in as if it were mid-``month`` (January has no month-specific questions)."""
+        import time
+
+        io = FakeIO(replies)
+        start, base = time.time(), time.mktime((2027, month, 15, 12, 0, 0, 0, 0, -1))
+        runner = CheckinRunner(io, self.store, load_flow(flow_id), self.config, session=session,
+                               typed_timeout=0.5, poll=0.01, clock=lambda: base + (time.time() - start))
+        return runner.run(), io
+
+
+class TestContent(unittest.TestCase):
+    def test_all_checkins_load_and_use_known_step_types(self):
+        flows = list_flows()
+        self.assertGreaterEqual(len(flows), 5)
+        known = {"say", "ask", "resources", "events", "flag"}
+
+        def walk(steps):
+            for s in steps:
+                self.assertIn(s["type"], known)
+                for branch in (s.get("branches") or {}).values():
+                    walk(branch)
+
+        for f in flows:
+            walk(load_flow(f["id"])["steps"])
+
+    def test_invalid_flow_id_rejected(self):
+        with self.assertRaises(ValueError):
+            load_flow("../secrets")
+
+
+class TestSafety(unittest.TestCase):
+    def test_urgent(self):
+        for text in ["I've been thinking about killing myself", "sometimes I want to die", "I hurt myself last week"]:
+            self.assertEqual(safety.assess(text).level, "urgent", text)
+
+    def test_followup(self):
+        for text in ["I've felt overwhelmed for weeks and stopped going to class", "I usually eat alone",
+                     "I'm so homesick"]:
+            self.assertEqual(safety.assess(text).level, "followup", text)
+
+    def test_none(self):
+        self.assertEqual(safety.assess("I like playing guitar and my CS class is fun").level, "none")
+
+    def test_parsers(self):
+        self.assertEqual(parse_scale("probably a 2"), 2)
+        self.assertEqual(parse_scale("four I guess"), 4)
+        self.assertIsNone(parse_scale("pretty good"))
+        self.assertTrue(parse_yesno("yeah sure"))
+        self.assertFalse(parse_yesno("no thanks"))
+
+
+class TestCheckinRunner(TempStoreCase):
+    def test_first_meeting_collects_profile_proposals(self):
+        session, io = self.run_flow("first_meeting", [
+            "Sam", "yes", "Intro to Programming and Calculus", "Informatics", "guitar and climbing", "4",
+            "the hackathon"])
+        self.assertEqual(session["status"], "ended")
+        self.assertEqual(session["consent"], 1)
+        fields = {p["field"]: p["value"] for p in self.store.proposals(session["id"])}
+        self.assertEqual(fields["hobbies"], "guitar and climbing")
+        self.assertEqual(fields["classes"], "Intro to Programming and Calculus")
+        self.assertTrue(any("disclos" in t.lower() or "transcript" in t.lower() for t in io.said[:6]),
+                        "robot must explain what it keeps before asking anything personal")
+
+    def test_decline_consent_deletes_everything(self):
+        session, io = self.run_flow("monthly_checkin", ["Sam", "no"])
+        self.assertEqual(session["status"], "declined")
+        self.assertTrue(session["transcript_deleted"])
+        self.assertEqual(self.store.messages(session["id"]), [])
+
+    def test_urgent_disclosure_stops_script_and_flags(self):
+        session, io = self.run_flow("monthly_checkin", ["Sam", "yes", "I don't want to be alive anymore", "stop"])
+        self.assertEqual(session["flag_level"], "urgent")
+        self.assertTrue(any("988" in t for t in io.said))
+        self.assertFalse(any("How are your classes" in t for t in io.said), "must not continue the cheerful script")
+
+    def test_followup_disclosure_flags_and_continues(self):
+        session, io = self.run_flow("monthly_checkin", [
+            "Sam", "yes", "fine", "no", "trivia night",
+            "I've felt overwhelmed for weeks and stopped going to class", "nothing"])
+        self.assertEqual(session["flag_level"], "followup")
+        self.assertTrue(any("Peer Mentor can follow up" in t for t in io.said))
+
+    def test_unknown_question_is_not_guessed(self):
+        session, io = self.run_flow("resource_finder", ["Sam", "yes", "Where can I park a boat?", "no"])
+        self.assertTrue(any("don't want to guess" in t for t in io.said))
+        self.assertEqual(session["flag_level"], "note")
+
+    def test_scholarship_question_points_to_advisor(self):
+        session, io = self.run_flow("resource_finder", ["Sam", "yes", "Will dropping a class affect my scholarship?", "no"])
+        self.assertTrue(any("advisor" in t for t in io.said))
+
+    def test_skip_and_stop(self):
+        session, io = self.run_flow("first_meeting", ["Sam", "yes", "skip", "stop"])
+        self.assertTrue(any("skip that one" in t for t in io.said))
+        self.assertEqual(session["status"], "ended")
+
+    def test_returning_student_is_remembered_after_review(self):
+        first, _ = self.run_flow("first_meeting", ["Jordan", "yes", "Data Structures", "skip", "chess", "5", "skip"])
+        reviewer = {"id": self.store.add_staff("pm1", "PM One", "mentor", "correct-horse-1"), "username": "pm1"}
+        props = {p["id"]: p["value"] for p in self.store.proposals(first["id"])}
+        self.store.complete_review(first["id"], reviewer, props)
+        self.assertEqual(self.store.messages(first["id"]), [], "transcript deleted after review")
+        # classes (remembered), study help, hobbies (remembered), favorite event, struggles, help
+        second, io = self.run_flow("monthly_checkin", ["Jordan", "yes", "good", "no", "yes", "game night",
+                                                       "nothing", "nothing"])
+        self.assertTrue(any("chess" in t for t in io.said), "robot should remember hobbies")
+        self.assertTrue(any("Data Structures" in t for t in io.said), "robot should remember classes")
+
+    def test_typed_session_from_web(self):
+        student = self.store.find_or_create_student("Riley", "rileyx")
+        pending = self.store.create_session("exam_prep", student_id=student["id"], mode="type", rate=1.3)
+        claimed = self.store.claim_pending_session("exam_prep")
+        self.assertEqual(claimed["id"], pending["id"])
+        for text in ["yes", "Midterm in C211", "4", "no"]:
+            self.store.post_typed(claimed["id"], text)
+        session, io = self.run_flow("exam_prep", [], session=claimed)
+        self.assertEqual(io.rates[0], 1.3, "student's speed applied to the robot voice")
+        typed = [m for m in self.store.messages(session["id"]) if m["speaker"] == "student"]
+        self.assertTrue(all(m["channel"] == "typed" for m in typed))
+        self.assertEqual(session["status"], "ended")
+
+
+class TestMonthlyCheckin(TempStoreCase):
+    REPLIES = ["Sam", "yes"] + ["good"] * 20  # answers every question with "good" (yes/no ones count as skipped)
+
+    def said_in(self, month):
+        _, io = self.run_flow("monthly_checkin", list(self.REPLIES), month=month)
+        return " ".join(io.said)
+
+    def test_month_names_in_every_checkin_are_valid(self):
+        from gigi.mentor.checkin import month_number
+
+        def walk(steps):
+            for s in steps:
+                for m in s.get("months", []):
+                    self.assertTrue(1 <= month_number(m) <= 12)
+                for branch in (s.get("branches") or {}).values():
+                    walk(branch)
+
+        for f in list_flows():
+            walk(load_flow(f["id"])["steps"])
+        self.assertEqual(month_number("Oct"), 10)
+        with self.assertRaises(ValueError):
+            month_number("Smarch")
+
+    def test_each_month_asks_its_own_questions(self):
+        expected = {9: "big why", 10: "fall break", 11: "Thanksgiving", 12: "finals"}
+        for month, phrase in expected.items():
+            text = self.said_in(month)
+            self.assertIn(phrase, text, month)
+            for other, other_phrase in expected.items():
+                if other != month:
+                    self.assertNotIn(other_phrase, text, f"{other_phrase!r} asked in month {month}")
+        january = self.said_in(1)
+        self.assertIn("favorite LLC event", january)
+        self.assertFalse(any(p in january for p in expected.values()), "spring has only the every-month questions")
+
+    def test_struggle_goes_to_the_mentor_with_one_resource_mention(self):
+        session, io = self.run_flow("monthly_checkin", [
+            "Sam", "yes", "fine", "no", "trivia night", "I'm really homesick", "nothing"])
+        self.assertEqual(session["flag_level"], "followup")
+        caps = [t for t in io.said if "CAPS" in t]
+        self.assertEqual(len(caps), 1, "the same resource should not be read out twice")
+        self.assertFalse(any("don't want to guess" in t for t in io.said))
+
+    def test_nothing_to_report_is_not_flagged(self):
+        session, io = self.run_flow("monthly_checkin", ["Sam", "yes", "fine", "no", "trivia night", "nothing", "no"])
+        self.assertEqual(session["flag_level"], "none")
+        self.assertFalse(any("don't want to guess" in t for t in io.said))
+
+    def test_pm_faq_answers(self):
+        for question, phrase in [("How do the bathrooms work?", "pod bathrooms"),
+                                 ("How is the food?", "Wright Dining Hall"),
+                                 ("What do you think about the protest?", "don't have political opinions")]:
+            _, io = self.run_flow("resource_finder", ["Sam", "yes", question, "no"])
+            self.assertTrue(any(phrase in t for t in io.said), question)
+
+    def test_keywords_match_word_starts_only(self):
+        runner = CheckinRunner(FakeIO([]), self.store, load_flow("resource_finder"), self.config)
+        self.assertEqual(runner._match_resources("that was great"), [])
+        self.assertIn("tutoring", runner._match_resources("I need tutoring"))
+        self.assertNotIn("bus", runner._match_resources("my business class"))
+
+
+class TestStoreLifecycle(TempStoreCase):
+    def test_retention_purge(self):
+        s = self.store.create_session("monthly_checkin", status="active")
+        self.store.add_message(s["id"], "student", "hello")
+        with self.store.connect() as db:
+            db.execute("UPDATE sessions SET ended = 0, status = 'ended' WHERE id = ?", (s["id"],))
+        self.assertEqual(self.store.purge_expired(14), 1)
+        self.assertEqual(self.store.messages(s["id"]), [])
+        self.assertTrue(any("retention" in r["action"] for r in self.store.audit_log()))
+
+    def test_password_rules_and_auth(self):
+        with self.assertRaises(ValueError):
+            self.store.add_staff("x", "X", "mentor", "short")
+        self.store.add_staff("Casey", "Casey", "staff", "long-enough-pw")
+        self.assertIsNotNone(self.store.authenticate("casey", "long-enough-pw"))
+        self.assertIsNone(self.store.authenticate("casey", "wrong-password"))
+
+    def test_name_only_matching_is_unambiguous(self):
+        a = self.store.find_or_create_student("Alex")
+        self.assertEqual(self.store.find_or_create_student("alex")["id"], a["id"])
+        self.store.find_or_create_student("Alex", "alex2")  # second Alex with username
+        self.assertNotEqual(self.store.find_or_create_student("Alex")["id"], a["id"],
+                            "ambiguous name must not reuse someone else's profile")
+
+
+class TestPortal(TempStoreCase):
+    def setUp(self):
+        super().setUp()
+        from gigi.mentor.portal.app import create_app
+
+        os.environ["GIGI_LIMA_SECRET"] = "test-secret"
+        self.app = create_app(store=self.store, virtual_console="http://127.0.0.1:1", config=self.config)
+        self.client = self.app.test_client()
+        self.admin = self.store.add_staff("admin1", "Admin", "admin", "admin-password-1")
+        self.mentor = self.store.add_staff("mentor1", "Mentor", "mentor", "mentor-password-1")
+        self.other = self.store.add_staff("mentor2", "Other", "mentor", "mentor-password-2")
+
+    def csrf(self):
+        self.client.get("/login")
+        with self.client.session_transaction() as sess:
+            return sess["csrf"]
+
+    def login(self, username, password):
+        return self.client.post("/login", data={"username": username, "password": password, "csrf": self.csrf()})
+
+    def test_requires_login_and_csrf(self):
+        self.assertEqual(self.client.get("/").status_code, 302)
+        r = self.client.post("/login", data={"username": "admin1", "password": "admin-password-1", "csrf": "bad"})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.login("admin1", "admin-password-1").status_code, 302)
+        self.assertEqual(self.client.get("/").status_code, 200)
+
+    def test_lockout_after_failures(self):
+        for _ in range(5):
+            self.login("admin1", "nope-nope-nope")
+        self.assertEqual(self.login("admin1", "admin-password-1").status_code, 429)
+
+    def test_review_saves_profile_and_deletes_transcript(self):
+        student = self.store.find_or_create_student("Sam", "samx")
+        s = self.store.create_session("first_meeting", student_id=student["id"], status="ended")
+        self.store.add_message(s["id"], "student", "I like <script>alert(1)</script> pottery")
+        self.store.propose(s["id"], "hobbies", "pottery")
+        self.login("mentor1", "mentor-password-1")
+        page = self.client.get(f"/conversations/{s['id']}").get_data(as_text=True)
+        self.assertNotIn("<script>alert(1)</script>", page, "student text must be escaped")
+        prop = self.store.proposals(s["id"])[0]
+        r = self.client.post(f"/conversations/{s['id']}/review", data={
+            "csrf": self.csrf(), "action": "save", f"accept_{prop['id']}": "1", f"value_{prop['id']}": "pottery"})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.store.messages(s["id"]), [])
+        self.assertEqual(self.store.get_student(student["id"])["profile"]["hobbies"], ["pottery"])
+        actions = [a["action"] for a in self.store.audit_log()]
+        self.assertIn("view_transcript", actions)
+
+    def test_mentor_cannot_see_other_mentors_students(self):
+        student = self.store.find_or_create_student("Taylor", "tay")
+        self.store.update_student(student["id"], mentor_id=self.other)
+        s = self.store.create_session("monthly_checkin", student_id=student["id"], status="ended")
+        self.login("mentor1", "mentor-password-1")
+        self.assertEqual(self.client.get(f"/conversations/{s['id']}").status_code, 404)
+        self.assertEqual(self.client.get(f"/students/{student['id']}").status_code, 404)
+        self.assertEqual(self.client.get("/voice").status_code, 403)
+        self.assertEqual(self.client.get("/users").status_code, 403)
+
+    def test_kiosk_start_typed_chat(self):
+        with mock.patch("gigi.mentor.launcher.start_checkin", return_value=(True, "ok")) as start:
+            r = self.client.post("/student", data={"csrf": self.csrf(), "name": "Morgan", "flow": "monthly_checkin",
+                                                   "mode": "type", "rate": "1.4"})
+        self.assertEqual(r.status_code, 302)
+        start.assert_called_once()
+        token = r.headers["Location"].rsplit("/", 1)[-1]
+        s = self.store.get_session_by_token(token)
+        self.assertEqual((s["mode"], s["rate"]), ("type", 1.4))
+        self.client.post(f"/student/api/{token}/say", json={"text": "hello"})
+        self.assertEqual(self.store.take_typed(s["id"]), "hello")
+        self.client.post(f"/student/api/{token}/settings", json={"rate": 9, "mode": "talk", "muted": True})
+        s = self.store.get_session(s["id"])
+        self.assertEqual((s["mode"], s["muted"], s["rate"]), ("talk", 1, 1.6))
+
+    def test_kiosk_hides_chat_after_session_ends(self):
+        s = self.store.create_session("monthly_checkin", status="ended")
+        self.store.add_message(s["id"], "robot", "Hi there")
+        self.store.update_session(s["id"], ended=1.0)
+        data = self.client.get(f"/student/api/{s['token']}/messages").get_json()
+        self.assertEqual(data["messages"], [])
+
+    def test_kiosk_reports_robot_unavailable(self):
+        r = self.client.post("/student", data={"csrf": self.csrf(), "name": "Morgan", "flow": "monthly_checkin"})
+        self.assertEqual(r.status_code, 503)
+
+
+class TestVoiceSettings(unittest.TestCase):
+    def test_validation_clamps_and_rejects_paths(self):
+        from gigi.core.voice_settings import validate
+
+        v = validate({"rate": 5, "pitch_semitones": -10, "voice": "../../etc/passwd", "speaker_id": "12"})
+        self.assertEqual(v["rate"], 1.6)
+        self.assertEqual(v["pitch_semitones"], -4.0)
+        self.assertEqual(v["voice"], "en_US-sam-medium")
+        self.assertEqual(v["speaker_id"], 12)
+
+    def test_save_and_tag(self):
+        from gigi.core.voice_settings import load_voice_settings, save_voice_settings, voice_tag
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "voice.json"
+            save_voice_settings({"rate": 1.25}, path=path)
+            s = load_voice_settings(path)
+            self.assertEqual(s["rate"], 1.25)
+            self.assertEqual(voice_tag(s, "piper"), "en_US-sam-medium-r1.25-p+0.0")
+
+    def test_engine_falls_back_when_piper_missing(self):
+        from gigi.core import voice_settings as vs
+
+        with mock.patch.object(vs, "piper_available", return_value=False):
+            self.assertEqual(vs.resolve_engine(vs.validate({"engine": "auto"}), "nix"), "nix")
+
+
+class TestLimaFace(unittest.TestCase):
+    def test_lima_is_default_and_frames_exist(self):
+        from gigi.core.config import ASSETS_DIR, DEFAULT_FACE
+        from gigi.expression.face_definitions import CHARACTERS
+
+        if not os.environ.get("GIGI_FACE"):
+            self.assertEqual(DEFAULT_FACE, "lima")
+        lima = CHARACTERS["lima"]
+        frames = {i for seq in lima["part_sequence"].values() for _, ids in seq for i in ids}
+        for i in frames:
+            self.assertTrue((ASSETS_DIR / "face" / f"lima_face.{i:03d}.png").exists(), i)
+        self.assertEqual(set(lima["part_sequence"]), set(CHARACTERS["fuzzy"]["part_sequence"]))
+
+
+class TestLimaFaceBands(unittest.TestCase):
+    def test_generator_bands_match_face_definitions(self):
+        import importlib.util
+
+        from gigi.expression.face_definitions import CHARACTERS
+
+        spec = importlib.util.spec_from_file_location("gen_face", PROJECT_ROOT / "tools" / "generate_lima_face.py")
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        slices = CHARACTERS["lima"]["part_slices"]
+        for part, (a, b) in gen.BANDS.items():
+            self.assertAlmostEqual(slices[part][0], a)
+            self.assertAlmostEqual(slices[part][1], b)
+        frames = {n: gen.render_frame(n) for n in (1, 4, 3, 9, 11, 15)}
+        self.assertEqual(gen.check_bands(frames), [], "features must not reach into the Nose band")
+
+
+class PedalIO(FakeIO):
+    """Scripted student with a foot pedal: presses it after `think` polls, then speaks."""
+
+    def __init__(self, replies, think=5):
+        super().__init__(replies)
+        from gigi.perception.push_to_talk import PushToTalk
+
+        self.pedal = PushToTalk("test pedal")
+        self.think = think
+        self.polls_waiting = 0
+        self.listens = 0
+
+    def push_to_talk(self):
+        return self.pedal
+
+    def wait(self, _seconds):
+        # Runner's sleep(): the student is still thinking; press the pedal after a while.
+        self.polls_waiting += 1
+        if self.polls_waiting % self.think == 0:
+            self.pedal.set_pressed(True)
+
+    def listen(self):
+        assert self.pedal.pressed, "robot listened while the pedal was up"
+        self.listens += 1
+        self.pedal.set_pressed(False)
+        return super().listen()
+
+
+class TestPushToTalk(TempStoreCase):
+    def run_pedal_flow(self, flow_id, io, typed_timeout=60.0, session=None):
+        t = [0.0]
+
+        def clock():
+            return t[0]
+
+        def sleep(seconds):
+            t[0] += seconds
+            io.wait(seconds)
+
+        runner = CheckinRunner(io, self.store, load_flow(flow_id), self.config, session=session,
+                               typed_timeout=typed_timeout, poll=0.5, clock=clock, sleep=sleep)
+        return runner.run(), io
+
+    def test_pedal_state_and_waiting(self):
+        import threading
+
+        from gigi.perception.push_to_talk import PushToTalk
+
+        p = PushToTalk()
+        self.assertFalse(p.wait_for(True, timeout=0.05))
+        self.assertFalse(p.wait_for(True, stop_check=lambda: True))
+        threading.Timer(0.05, p.set_pressed, args=[True]).start()
+        self.assertTrue(p.wait_for(True, timeout=2))
+        self.assertTrue(p.pressed and p.pressed_since(0))
+        p.mark_unavailable()
+        self.assertFalse(p.pressed)
+        self.assertFalse(p.wait_for(True, timeout=1))
+
+    def test_open_pedal_without_hardware(self):
+        from gigi.perception import push_to_talk as ptt
+
+        self.assertIsNone(ptt.open_pedal("off"))
+        with mock.patch.object(ptt.sys, "platform", "win32"):
+            self.assertIsNone(ptt.open_pedal("on"))
+        with mock.patch.object(ptt.sys, "platform", "linux"), \
+                mock.patch.object(ptt, "find_pedal_devices", return_value=[]):
+            self.assertIsNone(ptt.open_pedal("auto"))
+
+    def test_robot_waits_while_student_thinks(self):
+        io = PedalIO(["Sam", "yes", "good", "no", "trivia night", "nothing", "nothing"], think=20)
+        session, io = self.run_pedal_flow("monthly_checkin", io)
+        self.assertEqual(session["status"], "ended")
+        self.assertGreaterEqual(io.polls_waiting, 20 * io.listens - 1, "robot waited for the pedal each turn")
+        self.assertEqual(sum("foot pedal" in t for t in io.said), 1, "pedal hint given once")
+        self.assertFalse(any("skip that one" in t for t in io.said), "thinking time must not count as a skip")
+
+    def test_typed_reply_while_pedal_is_up(self):
+        student = self.store.find_or_create_student("Riley", "rileyx")
+        pending = self.store.create_session("exam_prep", student_id=student["id"], mode="talk")
+        claimed = self.store.claim_pending_session("exam_prep")
+        io = PedalIO([], think=10**6)  # never presses the pedal
+        typed = iter(["yes", "Midterm in C211", "4", "no"])
+
+        def wait(_seconds):
+            io.polls_waiting += 1
+            if io.polls_waiting % 3 == 0:
+                text = next(typed, None)
+                if text:
+                    self.store.post_typed(claimed["id"], text)
+        io.wait = wait
+        session, io = self.run_pedal_flow("exam_prep", io, session=claimed)
+        self.assertEqual(pending["id"], session["id"])
+        self.assertEqual(io.listens, 0)
+        msgs = [m for m in self.store.messages(session["id"]) if m["speaker"] == "student"]
+        self.assertEqual([m["text"] for m in msgs][:2], ["yes", "Midterm in C211"])
+
+    def test_long_silence_ends_session_politely(self):
+        io = PedalIO([], think=10**6)
+        session, io = self.run_pedal_flow("monthly_checkin", io, typed_timeout=30.0)
+        self.assertTrue(any("haven't heard back" in t for t in io.said))
+        self.assertEqual(session["status"], "ended")
+
+    def test_unheard_pedal_turn_is_retried_not_skipped(self):
+        io = PedalIO(["Sam", "", "yes", "stop"], think=2)
+        session, io = self.run_pedal_flow("monthly_checkin", io)
+        self.assertTrue(any("didn't catch that" in t and "pedal" in t for t in io.said))
+        self.assertEqual(session["consent"], 1)
+
+
+class TestHearingPushToTalk(unittest.TestCase):
+    """The real Hearing class ignores the microphone while the pedal is up (no audio device used)."""
+
+    def setUp(self):
+        try:
+            from gigi.perception import hearing
+        except Exception as e:  # audio libraries missing on this machine
+            self.skipTest(f"hearing not importable: {e}")
+        self.mod = hearing
+
+    def make_hearing(self, pedal):
+        import queue
+        import threading
+
+        h = self.mod.Hearing.__new__(self.mod.Hearing)
+        h.push_to_talk = pedal
+        h._buf_lock = threading.Lock()
+        h._ptt_tail = 0.05
+        h.use_rknn = True
+        h._raw_buffer = []
+        h._raw_buf_duration = 2.0
+        h.audio_queue = queue.Queue()
+        h.raw_audio_buffer = []
+        h.last_vad_speech_time = None
+        h.face = None
+        h.contains_speech = lambda audio: True
+        h.transcribed = []
+
+        def transcribe(audio_float, language="en"):
+            h.transcribed.append(len(audio_float))
+            return f"part{len(h.transcribed)}"
+        h.transcribe_with_dedup = transcribe
+        return h
+
+    def test_audio_only_counts_while_pedal_is_held(self):
+        import contextlib
+        import threading
+        import time
+
+        import numpy as np
+
+        from gigi.perception.push_to_talk import PushToTalk
+
+        pedal = PushToTalk("test pedal")
+        h = self.make_hearing(pedal)
+        rate = self.mod.INPUT_SAMPLE_RATE
+        block = np.zeros((rate // 10, 1), dtype=np.int16)  # 0.1 s
+
+        def feed(seconds):
+            for _ in range(int(seconds * 10)):
+                h.audio_callback_optimized(block, len(block), None, None)
+
+        def student():
+            feed(3.0)                 # talking to a friend, pedal up: ignored
+            pedal.set_pressed(True)
+            feed(2.5)                 # one full 2 s chunk + 0.5 s left in the buffer
+            pedal.set_pressed(False)
+            time.sleep(0.1)           # past the release tail
+            feed(1.0)                 # pedal up again: ignored
+
+        h._open_input_stream = lambda callback: contextlib.nullcontext()
+        threading.Timer(0.05, student).start()
+        with mock.patch("gigi.core.config.PUSH_TO_TALK_MAX_HOLD", 30):
+            handled, text = h._listen_push_to_talk(pedal, stop_event=threading.Event())
+        self.assertTrue(handled)
+        self.assertEqual(text, "part1 part2", "full chunk plus the flushed remainder, nothing from pedal-up time")
+        target = self.mod.TARGET_SAMPLE_RATE
+        self.assertAlmostEqual(sum(h.transcribed) / target, 2.5, delta=0.15)
+
+    def test_stop_while_waiting_returns_nothing(self):
+        import contextlib
+        import threading
+
+        from gigi.perception.push_to_talk import PushToTalk
+
+        pedal = PushToTalk("test pedal")
+        h = self.make_hearing(pedal)
+        h._open_input_stream = lambda callback: contextlib.nullcontext()
+        stop = threading.Event()
+        threading.Timer(0.05, stop.set).start()
+        self.assertEqual(h._listen_push_to_talk(pedal, stop_event=stop), (True, ""))
+        pedal.mark_unavailable()
+        self.assertEqual(h._listen_push_to_talk(pedal, stop_event=threading.Event()), (False, ""))
+
+
+class TestRouting(unittest.TestCase):
+    def test_daemon_routes_mentor_checkins(self):
+        from gigi.core.daemon import find_script
+
+        info, err = find_script("mentor_checkin_monthly_checkin")
+        self.assertIsNone(err)
+        self.assertEqual(info["args"], ["monthly_checkin"])
+        self.assertTrue(re.search(r"mentor_checkin\.py$", info["path"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

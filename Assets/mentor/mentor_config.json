@@ -1,0 +1,177 @@
+{
+  "_note": "LIMA peer-mentor content. Resources and answers with \"source\": \"pm_training_26_27\" were adapted from the LLC Peer Mentor training and resource links (2026-27); LLC staff must still check the wording, since the robot speaks it as fact. Everything in 'events' and 'crisis' is SAMPLE text written for testing. Keywords match the start of a word; resources are checked in this order and at most two are shared.",
+  "robot_name": "LIMA",
+  "retention_days": 14,
+  "disclosure": [
+    "Before we start, a few things you should know.",
+    "I'm a robot, not a counselor. I keep a written transcript of this conversation so your Peer Mentor or LLC staff can read it.",
+    "After they review it, the transcript is deleted from me. I only keep a few things you choose to tell me, like your classes and hobbies, so I can remember you next time.",
+    "If you tell me something that makes me worried about your safety, I will let LLC staff know right away.",
+    "You can say or type skip to pass on a question, or stop to end at any time."
+  ],
+  "consent_question": "Is that okay with you?",
+  "push_to_talk_hint": "Take your time. When you're ready, hold down the foot pedal while you talk, and let go when you're done. You can also type.",
+  "push_to_talk_retry": "Sorry, I didn't catch that. Hold the pedal down the whole time you're talking, then let go.",
+  "declined": "No problem at all. I won't keep anything from this conversation. Your Peer Mentor is always happy to talk with you in person.",
+  "goodbye": "Thanks for checking in with me, {name}. Take care, and see you next time!",
+  "crisis": {
+    "message": [
+      "Thank you for telling me. What you're feeling matters, and you deserve support from a person right now.",
+      "If you are in danger or thinking about hurting yourself, please call or text 988, the Suicide and Crisis Lifeline, any time, day or night. In an emergency, call 911.",
+      "I'm letting the LLC staff know right now so someone can check in with you."
+    ],
+    "after": "Would you like to keep talking with me while you wait, or stop here?"
+  },
+  "followup_message": "Thank you for sharing that. I'll make a note so your Peer Mentor can follow up with you. You don't have to handle this alone.",
+  "resources": {
+    "counseling": {
+      "name": "Counseling and Psychological Services (CAPS) and TimelyCare",
+      "source": "pm_training_26_27",
+      "keywords": [
+        "counsel",
+        "therapy",
+        "therapist",
+        "mental health",
+        "stress",
+        "anxious",
+        "anxiety",
+        "depress",
+        "overwhelm",
+        "caps",
+        "talk to someone",
+        "homesick",
+        "miss home",
+        "missing home",
+        "relationship",
+        "breakup",
+        "broke up"
+      ],
+      "text": "Counseling and Psychological Services, called CAPS, offers counseling for IU students, and TimelyCare offers virtual health and well-being support. Your Peer Mentor can help you get connected."
+    },
+    "food_pantry": {
+      "name": "Crimson Cupboard food pantry",
+      "source": "pm_training_26_27",
+      "keywords": ["food pantry", "pantry", "hungry", "afford food", "groceries", "food insecur", "run out of food", "running out of food"],
+      "text": "The Crimson Cupboard is IU's food pantry, run by the Student Care and Resource Center. If money for food is tight, that's exactly what it's for."
+    },
+    "emergency_funding": {
+      "name": "Luddy and IU emergency funding",
+      "source": "pm_training_26_27",
+      "keywords": ["emergency fund", "emergency money", "can't afford", "cannot afford", "rent", "financial", "money problem", "pay for"],
+      "text": "Luddy has an emergency funding form for students, and IU has emergency funding too. Your Peer Mentor or the LLC front desk can help you find the forms."
+    },
+    "health": {
+      "name": "IU Student Health Center",
+      "source": "pm_training_26_27",
+      "keywords": ["sick", "doctor", "health center", "fever", "injur", "hurt my", "medical", "vaccin", "immuniz", "shot record"],
+      "text": "The IU Student Health Center has a guide to where to go for care, and it also handles vaccinations. For required immunization records, the Registrar has a how-to and FAQ. If it's an emergency, call 911."
+    },
+    "accessibility": {
+      "name": "Accessible Educational Services (AES)",
+      "source": "pm_training_26_27",
+      "keywords": ["accommodation", "accessib", "disabilit", "adhd", "extra time", "testing center"],
+      "text": "Accessible Educational Services, called AES, works with students on accommodations for classes and exams."
+    },
+    "student_advocates": {
+      "name": "Student Advocates",
+      "source": "pm_training_26_27",
+      "keywords": ["advocate", "family emergency", "personal emergency", "miss a lot of class", "missed a lot of class"],
+      "text": "The Student Advocates office helps students through personal or family emergencies, including talking with instructors when you've had to miss class."
+    },
+    "loaner_laptop": {
+      "name": "Loaner laptops",
+      "source": "pm_training_26_27",
+      "keywords": ["laptop", "computer broke", "computer is broken", "broken computer", "need a computer"],
+      "text": "The Student Care and Resource Center has loaner laptops for students who need one."
+    },
+    "career": {
+      "name": "Luddy Career Services",
+      "source": "pm_training_26_27",
+      "keywords": ["career", "internship", "resume", "job", "interview"],
+      "text": "Luddy Career Services helps with resumes, internships, and job searches, even in your first year."
+    },
+    "advising": {
+      "name": "Academic advising",
+      "source": "pm_training_26_27",
+      "keywords": ["drop", "withdraw", "major", "schedule", "register", "registration", "advisor", "advising", "credit", "degree", "scholarship", "requirement"],
+      "text": "Your Luddy academic advisor is the right person for questions about dropping a class, registration, your degree, or how a change affects your scholarship. If you're in Cybersecurity and Global Policy, your main advisor is in the Hamilton Lugar School. I don't know scholarship rules, so please check with an advisor before you decide."
+    },
+    "dining": {
+      "name": "Dining on campus",
+      "source": "pm_training_26_27",
+      "keywords": ["food", "dining", "meal", "where to eat", "places to eat", "dietary", "allerg", "vegan", "vegetarian", "gluten", "halal", "kosher", "c-store"],
+      "text": "There are lots of dining halls on campus, plus campus convenience stores, called C-Stores, for snacks, meal exchanges, and toiletries. The closest all-you-care-to-eat dining hall is Wright Dining Hall, right across the street. If you have dietary needs, IU Dining has information on diets and preferences."
+    },
+    "rooms": {
+      "name": "LLC rooms",
+      "source": "pm_training_26_27",
+      "keywords": ["dorm", "rooms", "room layout", "single room", "double room", "loft", "bedloft", "floor"],
+      "text": "The LLC typically offers double rooms. Beds in Teter can be lofted through Bedloft dot com. Each floor has around fifty people and is co-ed. If you need an accommodation, the LLC's associate director is the person to ask."
+    },
+    "bathrooms": {
+      "name": "Bathrooms in Teter",
+      "source": "pm_training_26_27",
+      "keywords": ["bathroom", "shower", "restroom", "toilet"],
+      "text": "Teter has pod bathrooms: groups of three or four private rooms that lock, each with its own shower, toilet, and sink."
+    },
+    "location": {
+      "name": "Where the LLC is",
+      "source": "pm_training_26_27",
+      "keywords": ["location", "where is the llc", "how far", "walk to", "close to", "wells library", "srsc", "gym"],
+      "text": "The LLC is in the central neighborhood, so most classes and buildings are a ten to fifteen minute walk. Wells Library, the Student Recreational Sports Center, and the IU Health Center are all close by."
+    },
+    "bus": {
+      "name": "Buses",
+      "source": "pm_training_26_27",
+      "keywords": ["buses", "bus stop", "the bus", "bus route", "transit", "transportation", "get around"],
+      "text": "IU Campus Bus and Bloomington Transit both run buses around campus and town."
+    },
+    "greek_life": {
+      "name": "Greek life",
+      "source": "pm_training_26_27",
+      "keywords": ["greek", "fraternit", "sororit", "frat"],
+      "text": "IU has Greek life, with houses on and off campus. About fifteen to twenty percent of IU students take part, including professional Greek organizations, not just social ones. The Office of Student Life's website has more."
+    },
+    "party_culture": {
+      "name": "Party culture",
+      "source": "pm_training_26_27",
+      "keywords": ["party", "parties", "alcohol", "partying"],
+      "text": "IU is a dry campus. There is a party scene, but it's far from the only thing to do: there are over seven hundred clubs and hundreds of events every year, and the LLC is a community where students help each other stay focused."
+    },
+    "gender_split": {
+      "name": "Gender mix in the LLC",
+      "source": "pm_training_26_27",
+      "keywords": ["gender", "male to female", "female", "how many women", "how many girls", "ratio"],
+      "text": "It changes from year to year, but the LLC is usually about eighty percent men and twenty percent women, which is similar to the tech industry. The LLC is working to even that out, and the community focuses on bringing everyone together. A Peer Mentor can share what it's been like for them."
+    },
+    "missing_out": {
+      "name": "LLC commitments",
+      "source": "pm_training_26_27",
+      "keywords": ["missing out", "miss out", "mandatory", "required events"],
+      "text": "The LLC has a few mandatory events during the year, but most of what it does is flexible, so you can spend your time the way you want."
+    },
+    "politics": {
+      "name": "Politics",
+      "source": "pm_training_26_27",
+      "keywords": ["politic", "protest", "election", "democrat", "republican"],
+      "text": "I'm a robot, so I don't have political opinions to share. IU is a public university, and campus welcomes peaceful free speech and expression for everyone."
+    },
+    "community": {
+      "name": "LLC community and events",
+      "source": "pm_training_26_27",
+      "keywords": ["friend", "lonely", "alone", "club", "event", "meet", "people", "fit in", "belong", "involved", "involvement"],
+      "text": "IU has over seven hundred clubs and hundreds of events each year, and the LLC hosts events where you can meet people. Your Peer Mentor knows about clubs and smaller, quieter get-togethers too."
+    },
+    "tutoring": {
+      "name": "Tutoring and academic support",
+      "source": "pm_training_26_27",
+      "keywords": ["tutor", "homework", "study", "exam", "class", "grade", "programming", "math", "writing", "essay", "help with"],
+      "text": "Luddy offers free undergraduate tutoring, and IU has writing and math help too. Going to your instructor's office hours early is one of the best ways to get unstuck."
+    }
+  },
+  "events": [
+    "SAMPLE: Study night in the LLC makerspace, Tuesdays at 7 PM.",
+    "SAMPLE: Board game and snacks hangout in the lounge, Fridays at 8 PM.",
+    "SAMPLE: Quiet coffee meetup for people who prefer small groups, Sundays at 2 PM."
+  ]
+}
