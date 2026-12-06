@@ -10,6 +10,13 @@ Step types:
   events     shares upcoming events from mentor_config.json
   flag       {"level": note|followup|urgent, "reason"}   (reason must not quote the student)
 
+Any step can have "months": ["september", "oct", 11, ...] to run only in those
+months (one-on-ones are monthly, so each month can have its own questions).
+An ask with "for_mentor": true flags a note for the Peer Mentor unless the student
+says there's nothing; "mentor_reason" sets the flag text. A resources step with
+"quiet_if_none": true says nothing when no resource matches (instead of saying
+LIMA doesn't know and flagging the question).
+
 Text can use {name}, {profile.<field>}, and {answer.<save_as>}.
 Students can say or type "skip" for any question and "stop" to end.
 
@@ -31,6 +38,22 @@ SKIP_WORDS = {"skip", "pass", "/skip", "skip it", "next", "i'd rather not say", 
 SCALE_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
 YES = re.compile(r"\b(yes|yeah|yep|sure|ok|okay|of course|definitely|please|y)\b", re.I)
 NO = re.compile(r"\b(no|nope|nah|not really|don'?t|n)\b", re.I)
+
+
+MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", "august",
+               "september", "october", "november", "december")
+
+
+def month_number(value: Any) -> int:
+    """1-12 from 10, "10", "October", or "oct"."""
+    if isinstance(value, int) or (isinstance(value, str) and value.strip().isdigit()):
+        n = int(value)
+    else:
+        name = str(value).strip().lower()[:3]
+        n = next((i for i, m in enumerate(MONTH_NAMES, start=1) if m.startswith(name) and len(name) == 3), 0)
+    if not 1 <= n <= 12:
+        raise ValueError(f"not a month: {value!r}")
+    return n
 
 
 NOTHING_FOR_MENTOR = re.compile(r"\s*(no|nope|nothing|nah|not really|i'?m good|all good)\b", re.I)
@@ -85,6 +108,8 @@ class CheckinRunner:
         self.answers: dict[str, str] = {}
         self._ack_index = 0
         self._rate = None
+        self._pedal_hint_given = False
+        self._shared: set[str] = set()
 
     # ------------------------------------------------------------------
     # Talking and listening
@@ -136,7 +161,9 @@ class CheckinRunner:
             if text is None and session["mode"] == "type":
                 self.say("I'll stop here for now since I haven't heard back. You can start a new check-in any time.")
                 raise EndSession()
-        if text is None:
+        if text is None and self._pedal() is not None:
+            text, channel = self._pedal_reply()
+        elif text is None:
             text, channel = (self.io.listen() or "").strip(), "voice"
             if not text:
                 text = self.store.take_typed(session["id"])
@@ -151,6 +178,52 @@ class CheckinRunner:
         if not text or lowered in SKIP_WORDS:
             return None
         return text
+
+    # ------------------------------------------------------------------
+    # Push-to-talk foot pedal
+    # ------------------------------------------------------------------
+    def _pedal(self):
+        """The robot's push-to-talk pedal if one is plugged in (see perception/push_to_talk.py)."""
+        get = getattr(self.io, "push_to_talk", None)
+        pedal = get() if callable(get) else None
+        return pedal if pedal is not None and getattr(pedal, "available", False) else None
+
+    def _pedal_reply(self) -> tuple[str | None, str]:
+        """
+        Wait patiently for the student: no re-prompting while the pedal is up, so
+        students who need time to think are not rushed. Typed replies still count.
+        Ends the session after the same long timeout as typing.
+        """
+        if not self._pedal_hint_given:
+            self._pedal_hint_given = True
+            self.say(self.config.get("push_to_talk_hint",
+                                     "Take your time. When you're ready, hold down the foot pedal while you talk, "
+                                     "and let go when you're done. You can also type."))
+        retries = 0
+        while True:
+            deadline = self.clock() + self.typed_timeout
+            while True:
+                pedal = self._pedal()
+                if pedal is None or pedal.pressed:
+                    break
+                if self.clock() >= deadline:
+                    self.say("I'll stop here for now since I haven't heard back. You can start a new check-in any time.")
+                    raise EndSession()
+                self.sleep(self.poll)
+                session = self._refresh()
+                if session["status"] == "ended":
+                    raise EndSession()
+                typed = self.store.take_typed(session["id"])
+                if typed is not None:
+                    return typed, "typed"
+            text = (self.io.listen() or "").strip()
+            if text or pedal is None or retries >= 1:
+                return text, "voice"
+            # The pedal was pressed but nothing was understood: ask again instead of skipping.
+            retries += 1
+            self.say(self.config.get("push_to_talk_retry",
+                                     "Sorry, I didn't catch that. Hold the pedal down the whole time you're talking, "
+                                     "then let go."))
 
     def ask(self, question: str) -> str | None:
         self.say(question)
@@ -190,23 +263,29 @@ class CheckinRunner:
     # Resources and events
     # ------------------------------------------------------------------
     def _match_resources(self, text: str) -> list[str]:
+        """Resources whose keywords appear at the start of a word ("tutor" matches "tutoring", "eat" not "great")."""
         text = text.lower()
-        return [key for key, r in self.config["resources"].items() if any(k in text for k in r["keywords"])]
+        return [key for key, r in self.config["resources"].items()
+                if any(re.search(r"\b" + re.escape(k.lower()), text) for k in r["keywords"])]
 
-    def _share_resources(self, keys: list[str], limit: int = 2) -> None:
-        for key in keys[:limit]:
+    def _share_resources(self, keys: list[str], limit: int = 2, repeat: bool = False) -> None:
+        # Automatic matches don't read the same resource out twice in one check-in;
+        # resources the script offers on purpose (topics) are always read.
+        for key in [k for k in keys if repeat or k not in self._shared][:limit]:
+            self._shared.add(key)
             self.say(self.config["resources"][key]["text"])
 
     def step_resources(self, step: dict[str, Any]) -> None:
         keys = list(step.get("topics") or [])
+        repeat = not step.get("from_answer")
         if step.get("from_answer"):
             keys = self._match_resources(self.answers.get(step["from_answer"], ""))
-            if not keys and self.answers.get(step["from_answer"]):
+            if not keys and self.answers.get(step["from_answer"]) and not step.get("quiet_if_none"):
                 self.say("I'm not sure about that one, and I don't want to guess. Your Peer Mentor or the LLC "
                          "front desk will know. I'll note your question so they can follow up.")
                 self.store.flag_session(self.session["id"], "note", "Student asked a question LIMA could not answer.")
                 return
-        self._share_resources(keys)
+        self._share_resources(keys, repeat=repeat)
 
     def step_events(self) -> None:
         events = self.config.get("events", [])[:3]
@@ -255,15 +334,21 @@ class CheckinRunner:
             if re.match(NOTHING_FOR_MENTOR, answer):
                 self.say("Okay! You can always reach out to your Peer Mentor directly, too.")
                 return
-            self.store.flag_session(self.session["id"], "note", "Student left a message for their Peer Mentor.")
+            self.store.flag_session(self.session["id"], "note",
+                                    step.get("mentor_reason", "Student left a message for their Peer Mentor."))
         branches = step.get("branches") or {}
         if branch_key and branch_key in branches:
             self.run_steps(branches[branch_key])
         else:
             self._ack(step)
 
+    def current_month(self) -> int:
+        return time.localtime(self.clock()).tm_mon
+
     def run_steps(self, steps: list[dict[str, Any]]) -> None:
         for step in steps:
+            if step.get("months") and self.current_month() not in {month_number(m) for m in step["months"]}:
+                continue
             kind = step.get("type")
             if kind == "say":
                 self.say(step["text"])

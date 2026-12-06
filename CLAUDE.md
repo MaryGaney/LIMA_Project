@@ -18,7 +18,8 @@ This repository is being adapted from Gigi, an educational robot for children, i
 **What exists (prototype, see `docs/LIMA_MENTOR.md`):**
 - the `lima` face (default) and the Piper voice `en_US-sam-medium` with speed and pitch settings
 - typed input and mute
-- five scripted one-on-one check-ins in `Assets/mentor/checkins/`, with consent, skip/stop, and memory of reviewed profile facts
+- push-to-talk USB foot pedal (`perception/push_to_talk.py`): the microphone is used only while it is held, and the robot waits without re-prompting
+- five scripted check-ins in `Assets/mentor/checkins/`, with consent, skip/stop, and memory of reviewed profile facts. One-on-ones are **monthly**: `monthly_checkin` asks every-month questions plus month-specific ones (steps with `"months"`; September to December so far)
 - keyword safety triage (`mentor/safety.py`)
 - the LIMA web app (`gigi lima`): kiosk + mentor/staff review that deletes transcripts after review or retention
 
@@ -26,7 +27,7 @@ This repository is being adapted from Gigi, an educational robot for children, i
 - urgent flags notify nobody automatically
 - local passwords instead of IU SSO, and no HTTPS
 - the kiosk trusts typed identity
-- all resource, event, and crisis text is sample text awaiting LLC staff
+- event and crisis text is sample text awaiting LLC staff; resources and FAQ answers come from the 2026-27 Peer Mentor training but still need staff review. Major requirements reference: `docs/knowledge/luddy_major_requirements_2026-27.md`
 - older LLM prompts are still child-oriented: `interaction/manager.py`, `core/conversation.py`, `core/robot.py`, and `interaction/safety_filter.py`
 
 Do not ship child-oriented behavior as mentor behavior. Escalation, identity, and data-handling changes need explicit team and LLC decisions. Keep crisis responses scripted (never LLM-generated) and keep a human reviewing everything the robot logs.

@@ -61,6 +61,8 @@ fi
 # Add target user to hardware access groups
 sudo usermod -aG gpio "$TARGET_USER" || true
 sudo usermod -aG i2c "$TARGET_USER" || true
+# "input" lets the robot read the push-to-talk foot pedal (/dev/input/event*) when run as this user
+sudo usermod -aG input "$TARGET_USER" || true
 
 # 3. Locate Project Directory
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
@@ -87,6 +89,9 @@ fi
 # LIMA voice: Piper neural TTS (runs on the RK3588 CPU) and the default voice model
 pip install -e "$PROJECT_ROOT[voice]" || echo "[!] Piper install failed; the robot will use the legacy Nix voice."
 python "$PROJECT_ROOT/tools/download_voices.py" || echo "[!] Voice download failed; rerun tools/download_voices.py when online."
+
+# LIMA push-to-talk foot pedal (USB PCsensor/iKKEGOL FootSwitch, read with evdev)
+pip install -e "$PROJECT_ROOT[robot]" || pip install "evdev>=1.6" || echo "[!] evdev install failed; the foot pedal will be ignored."
 
 # CPU-only PyTorch for resource-constrained SBCs
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu || true

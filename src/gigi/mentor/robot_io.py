@@ -42,6 +42,10 @@ class GigiRobotIO:
             return
         self.robot.run_character(viseme_data={"text": text, "file": None})
 
+    def push_to_talk(self):
+        """The foot pedal, or None. With a pedal, listen() records only while it is held."""
+        return getattr(self.robot.hearing, "push_to_talk", None) if self.robot.hearing else None
+
     def listen(self) -> str:
         if not self.robot.hearing:
             return ""

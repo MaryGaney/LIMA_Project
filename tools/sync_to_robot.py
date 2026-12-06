@@ -1,9 +1,20 @@
+"""
+Copy this checkout to a physical robot and restart its daemon.
+
+    python tools/sync_to_robot.py                 # robot at $ROBOT_IP (default 10.0.0.223)
+    python tools/sync_to_robot.py 192.168.1.42    # robot at this address
+
+Find the robot's address on its screen or your router, or try its hostname
+(gigi-<number>, shown as its Bluetooth name) with ".local" on networks that allow it.
+"""
+
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
-ROBOT_IP = "10.0.0.223"
+ROBOT_IP = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("ROBOT_IP", "10.0.0.223")
 ROBOT_USER = "orangepi"
 ROBOT_PASSWORD = "orangepi"
 REMOTE_BASE = "/home/orangepi/Code/gigi"
@@ -81,11 +92,35 @@ def main():
 
     # 2c. LIMA voice: install Piper and the default voice on the robot if missing (needs internet; non-fatal)
     print("[*] Ensuring Piper TTS and the LIMA voice are installed on the robot...")
-    py = f"{REMOTE_BASE}/.venv/bin/python"
+    # Use the same environment as the daemon (Setup/start_bluetooth_hub.sh): venv/ first, then .venv/.
+    code, out, err = run_remote(
+        f"(test -x {REMOTE_BASE}/venv/bin/python && echo {REMOTE_BASE}/venv) || "
+        f"(test -x {REMOTE_BASE}/.venv/bin/python && echo {REMOTE_BASE}/.venv)")
+    venv = out.strip() or f"{REMOTE_BASE}/.venv"
+    py = f"{venv}/bin/python"
+    print(f"Robot Python: {py}")
     code, out, err = run_remote(
         f"cd {REMOTE_BASE} && ({py} -c 'import piper' 2>/dev/null || {py} -m pip install 'piper-tts>=1.3') && "
         f"(test -f Resources/piper/en_US-sam-medium.onnx || {py} tools/download_voices.py)")
     print(f"Piper voice: {'OK' if code == 0 else 'NOT INSTALLED (robot will use the legacy voice)'} {err.strip()[-200:]}")
+
+    # 2d. Push-to-talk foot pedal support (python-evdev; non-fatal)
+    code, out, err = run_remote(f"{py} -c 'import evdev' 2>/dev/null || {py} -m pip install 'evdev>=1.6'")
+    print(f"Foot pedal support (evdev): {'OK' if code == 0 else 'NOT INSTALLED (pedal will be ignored)'} {err.strip()[-200:]}")
+    import base64
+    pedal_check = (
+        "import sys; sys.path.insert(0, 'src'); "
+        "from gigi.perception.push_to_talk import find_pedal_devices as f; "
+        "d = f(); print('PEDAL:', ', '.join(x.path + ' ' + x.name for x in d) or 'none found')"
+    )
+    b64 = base64.b64encode(pedal_check.encode()).decode()
+    # Run as root (like the daemon), since the login user may not be in the "input" group yet.
+    code, out, err = run_remote(
+        f"cd {REMOTE_BASE} && echo {b64} | base64 -d > /tmp/gigi_pedal_check.py && "
+        f"echo orangepi | sudo -S {py} /tmp/gigi_pedal_check.py")
+    for line in out.splitlines():
+        if line.startswith("PEDAL:"):
+            print(f"Foot pedal on robot: {line[6:].strip()}")
 
     # 3. Ensure permissions and X11 access for root
     print("[*] Updating X11 authorization and script permissions on robot...")
@@ -111,7 +146,7 @@ def main():
         "print('ROBOT READY:', len(d), 'core,', len(p), 'plans,', len(i), 'custom')"
     )
     b64_code = base64.b64encode(scan_script.encode()).decode()
-    test_cmd = f"cd {REMOTE_BASE} && echo {b64_code} | base64 -d | {REMOTE_BASE}/.venv/bin/python"
+    test_cmd = f"cd {REMOTE_BASE} && echo {b64_code} | base64 -d | {py}"
     code, out, err = run_remote(test_cmd)
     for line in out.splitlines():
         if "ROBOT READY" in line:

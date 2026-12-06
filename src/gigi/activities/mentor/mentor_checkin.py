@@ -1,7 +1,7 @@
 """
 LIMA one-on-one check-in activity.
 
-    python mentor_checkin.py <checkin_id>      e.g. weekly_checkin (see Assets/mentor/checkins/)
+    python mentor_checkin.py <checkin_id>      e.g. monthly_checkin (see Assets/mentor/checkins/)
 
 Started by the daemon (`run mentor_checkin_<id>`), the LIMA web app, or the Virtual
 Robot Console. If a student started the session from the web app, the robot picks
@@ -22,7 +22,7 @@ ACTIVITY_NAME = "lima_mentor_session"
 
 def main(argv):
     flows = [f["id"] for f in list_flows()]
-    flow_id = argv[0] if argv else "weekly_checkin"
+    flow_id = argv[0] if argv else "monthly_checkin"
     if flow_id.startswith("mentor_checkin_"):
         flow_id = flow_id[len("mentor_checkin_"):]
     if flow_id not in flows:

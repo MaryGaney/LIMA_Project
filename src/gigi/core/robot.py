@@ -428,6 +428,26 @@ class Character():
             print(f"[LookAt Path] Target Torso Angle: {target_gaze_angle:.4f}")
         return target_gaze_angle
 
+    def _start_listen_timeout(self, timeout, stop_event):
+        """
+        End a listening turn after ``timeout`` seconds. With a push-to-talk pedal the
+        timeout only applies while nobody has pressed it: once a student is holding
+        the pedal, hearing finishes when they let go (see Hearing._listen_push_to_talk).
+        """
+        pedal = getattr(self.hearing, "push_to_talk", None)
+        if pedal is None or not getattr(pedal, "available", False):
+            threading.Timer(timeout, stop_event.set).start()
+            return
+        started = time.time()
+
+        def watch():
+            if stop_event.wait(timeout):
+                return
+            if not pedal.pressed_since(started):
+                stop_event.set()
+
+        threading.Thread(target=watch, name="listen-timeout", daemon=True).start()
+
     def listen_backchannel(self, timeout=15, show_camera_feed=True):
         if self.hearing and self.face:
             self.speaker_gaze_target = None
@@ -445,7 +465,7 @@ class Character():
             rec_thread = threading.Thread(target=self._speaker_recognition_worker, args=(recognition_stop,), daemon=True)
             rec_thread.start()
             
-            threading.Timer(timeout, stop_event.set).start()
+            self._start_listen_timeout(timeout, stop_event)
             hearing_thread = self.hearing.hearing_thread(stop_event=stop_event)
             hearing_thread.start()
             try:
@@ -547,8 +567,8 @@ class Character():
                 rec_thread = threading.Thread(target=self._speaker_recognition_worker, args=(recognition_stop,), daemon=True)
                 rec_thread.start()
             
-            # Timeout handler
-            threading.Timer(timeout, stop_event.set).start()
+            # Timeout handler (with a push-to-talk pedal it only applies until the pedal is pressed)
+            self._start_listen_timeout(timeout, stop_event)
             
             cb = check_callback
             if cb is None:

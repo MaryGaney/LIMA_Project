@@ -4,6 +4,42 @@ Record every change under **Unreleased**: what changed, why, files touched, how 
 
 ## Unreleased
 
+### Changed: monthly one-on-ones, Peer Mentor resources and FAQ, major requirements reference (2026-12-02)
+
+**Why:** LLC one-on-ones happen monthly, not weekly. LLC staff supplied the 1:1 question list, Peer Mentor training answers, and resource links.
+
+**What:**
+- `weekly_checkin` is replaced by `monthly_checkin` (file renamed). It asks every-month questions from the LLC 1:1 list (classes and tests, favorite LLC event, struggles, what the LLC can help with), plus month-specific questions for September to December. The struggles and help questions flag a note for the Peer Mentor unless the student says there's nothing; matching resources are shared without guessing. Not done by the robot: noting meeting location and describing the student's demeanor. The meeting time is recorded on the session; location and demeanor are for the Peer Mentor to add when reviewing (the robot does not judge demeanor).
+- Check-in engine (`mentor/checkin.py`): steps can have `"months"`; asks can set `"mentor_reason"`; resources steps can be `"quiet_if_none"`; automatically matched resources are not repeated in a session; resource keywords match at word starts (so "eat" no longer matches "great").
+- `mentor_config.json`: 21 resources, rewritten from the 2026-27 Peer Mentor training and resource links (campus resources plus the questions Peer Mentors are trained to answer). LIMA states facts only, never a "personal experience", and has no political opinions. No staff names.
+- Staff dashboard: the urgent banner lists the LLC protocol (911 plus Director, GA, and Front Desk for emergencies; a Care Referral every time otherwise).
+- `first_meeting`: removed the confusing "and Why?" from a one-to-five question.
+- New `docs/knowledge/luddy_major_requirements_2026-27.md`: required courses for CS, CE, Data Science, Informatics, ISE, BIDS, and Cybersecurity and Global Policy, from the 2026-27 bulletins, with gaps listed.
+- Updated: `docs/LIMA_MENTOR.md`, `CLAUDE.md`, `activities/mentor/mentor_checkin.py` (default check-in), `tests/test_lima_mentor.py`.
+
+**Validation:** unit. All tests in `tests/test_lima_mentor.py` pass (45), including new ones for month-specific questions in each month, the struggle hand-off without repeating a resource, FAQ answers, and word-start matching. A simulated October check-in was read through end to end. Not run on the robot or by voice.
+
+**Known gaps:** no spring (January to April) questions yet. Older sessions in a robot's database still show "weekly checkin" as their name. Events and crisis wording are still sample text. The crisis lines say staff are being notified, but nobody is notified automatically. Content from the LLC training goes into a public repository when pushed.
+
+### Added: push-to-talk foot pedal; friendlier LIMA face; easier robot sync (2026-12-02)
+
+**Why:** students who need time to think were cut off after 15 seconds and the robot moved on, which counted as a skip. With a USB foot pedal (PCsensor / iKKEGOL FootSwitch), the robot listens only while the pedal is held and waits quietly otherwise. The first LIMA face also looked ominous: large blank eyes, a distant mouth, and wide-set cheek marks that read as a stretched nose.
+
+**What:**
+- **Pedal:** new `perception/push_to_talk.py` reads the pedal with `python-evdev` (any key; the device is grabbed so its key does not reach the desktop). `Hearing` drops microphone audio while the pedal is up. For the Whisper/SenseVoice path, it waits for a press, records while the pedal is held, and finishes on release (0.4 s tail, buffered audio flushed). `GigiRobot` listen timeouts only apply until the pedal is pressed. The check-in runner waits without re-prompting, still accepts typed replies, gives a one-time pedal hint, retries once on an empty pedal turn, and ends politely after `typed_timeout`. Settings: `GIGI_PUSH_TO_TALK` (auto/on/off), `GIGI_PTT_DEVICE`, `GIGI_PTT_RELEASE_TAIL`, `GIGI_PTT_MAX_HOLD`. With no pedal, behavior is unchanged. `VirtualHearing.push_to_talk = None`.
+- **Face:** `tools/generate_lima_face.py` v2 draws round eyes with highlights, set lower and closer to a wide rounded smile, with pink cheeks under the eyes and a softly lit screen. `lima` now uses its own band split (Eyes 0-0.60, Nose 0.60-0.64, Mouth 0.64-1). The generator refuses frames that draw into the Nose band, so mixed eye and mouth frames line up. All 15 frames were regenerated.
+- **Robot setup/sync:** `evdev` added to the `[robot]` extra (Linux only). `setup_orangepi.sh` installs it and adds the user to `input`. `sync_to_robot.py` takes the robot IP as an argument or `ROBOT_IP`, uses the same venv as the daemon (`venv/`, then `.venv/`), installs evdev, and reports whether the pedal is detected.
+- `mentor_config.json`: `push_to_talk_hint`, `push_to_talk_retry` (sample wording).
+- Docs: `docs/LIMA_MENTOR.md` (pedal section, face, "Getting code onto the robot").
+- Files: `src/gigi/perception/push_to_talk.py` (new), `perception/hearing.py`, `core/config.py`, `core/robot.py`, `mentor/checkin.py`, `mentor/robot_io.py`, `virtual/hearing.py`, `expression/face_definitions.py`, `Assets/face/lima_face.*.png`, `Assets/mentor/mentor_config.json`, `tools/generate_lima_face.py`, `tools/sync_to_robot.py`, `Setup/setup_orangepi.sh`, `pyproject.toml`, `tests/test_lima_mentor.py`.
+
+**Validation:**
+- Unit: 116/116 pass on Windows, Python 3.12. Nine new tests cover pedal state, the runner (waits while thinking, typed replies, timeout, retry), the real `Hearing` gate with a simulated audio stream (audio before the press and after the release is dropped, and the buffered remainder is transcribed on release; the test fails when the gate is disabled), and the face bands.
+- Face: frames reviewed visually; a blink + talk frame assembled with the face engine's crop formula has no seams.
+- **Not tested on hardware:** no pedal was read through evdev (Windows workstation), nothing was run on the Orange Pi, and the sync script changes were not run against a robot.
+
+**Known gaps:** the virtual console has no pedal button; the pedal is ignored by the Vosk and `sr` hearing options; if the pedal is unplugged mid-answer, that answer ends; the face has not been viewed on the 7-inch screen or tried with students.
+
 ### Added: LIMA face, gender-neutral voice, typed check-ins, mentor activities, and staff web app (2026-11-15)
 
 **Why:** adapt Gigi into LIMA, the LLC peer-mentor robot, per the design research. See `docs/LIMA_MENTOR.md`.

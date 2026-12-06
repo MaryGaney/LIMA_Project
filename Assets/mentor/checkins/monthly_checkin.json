@@ -1,0 +1,93 @@
+{
+  "id": "monthly_checkin",
+  "title": "Monthly one-on-one",
+  "description": "The monthly check-in: classes, LLC events, struggles, and questions for this time of the semester (September to December). Uses what LIMA remembers about the student.",
+  "_source": "Questions adapted from the LLC Peer Mentor 1:1 question list (2026-27). Steps with \"months\" only run in those months; the rest run every month. Spring months (January-April) only have the every-month questions until LLC staff add spring ones.",
+  "steps": [
+    {"type": "say", "text": "Let's catch up on how this month has been going."},
+
+    {"type": "ask", "if_profile": "classes", "text": "Last time you mentioned {profile.classes}. How are classes going? Any big tests or projects coming up that you're worried about or getting ready for?", "kind": "text", "save_as": "classes_update",
+     "acks": ["Thanks for the update.", "Good to know."]},
+    {"type": "ask", "unless_profile": "classes", "text": "How are classes going? Any big tests or projects coming up that you're worried about or getting ready for?", "kind": "text", "save_as": "classes_update",
+     "acks": ["Thanks for the update."]},
+    {"type": "ask", "text": "Would you like a few study tips, or to hear where you can get help with classes?", "kind": "yesno", "save_as": "wants_study_help",
+     "branches": {
+       "yes": [
+         {"type": "say", "text": "Here's a plan that works for a lot of students. List what the test or project covers, start with the parts you feel least sure about in short blocks of about twenty-five minutes, and test yourself with practice problems instead of just rereading."},
+         {"type": "resources", "topics": ["tutoring"]}
+       ],
+       "no": [{"type": "say", "text": "Okay! The offer is always open."}]
+     }},
+
+    {"type": "ask", "if_profile": "hobbies", "text": "Have you had any time for {profile.hobbies} this month?", "kind": "yesno", "save_as": "hobby_time",
+     "branches": {
+       "yes": [{"type": "say", "text": "Nice! Making time for things you enjoy really helps."}],
+       "no": [{"type": "say", "text": "That's okay. Even a little time for something you enjoy can make a difference."}]
+     }},
+
+    {"type": "ask", "text": "What was your favorite LLC event this month, and what did you like about it?", "kind": "text", "save_as": "favorite_event",
+     "acks": ["Thanks! That helps the LLC plan more events people enjoy."]},
+
+    {"type": "ask", "months": ["september"], "text": "How is your first month of college going? What has been the hardest part of getting started?", "kind": "text", "save_as": "hardest_start",
+     "acks": ["Thanks for sharing that. A lot of first-year students feel the same way, and it usually gets easier."]},
+    {"type": "ask", "months": ["september"], "text": "What's your big why? Why IU, and why Luddy?", "kind": "text", "save_as": "big_why",
+     "acks": ["I love that. It's a good thing to remember on a hard week."]},
+    {"type": "ask", "months": ["september"], "text": "How are you getting involved on campus? Did you go to the involvement fair, or are there any clubs you're interested in?", "kind": "text", "save_as": "getting_involved",
+     "acks": ["Nice. Your Peer Mentor knows a lot of clubs if you want ideas."]},
+    {"type": "ask", "months": ["september"], "text": "Is there an event you'd like to see this semester that the LLC hasn't hosted yet?", "kind": "text", "save_as": "event_idea",
+     "acks": ["That's a fun idea. Your Peer Mentor will see it when they read this check-in."]},
+
+    {"type": "ask", "months": ["october"], "text": "Do you have any plans for fall break?", "kind": "text", "save_as": "fall_break",
+     "acks": ["That sounds nice.", "Fun! I hope you get some rest too."]},
+    {"type": "ask", "months": ["october"], "text": "Are you getting into a rhythm? What have you noticed about the change from high school?", "kind": "text", "save_as": "adjustment",
+     "acks": ["Thanks for sharing. That's a really common thing to notice."]},
+    {"type": "ask", "months": ["october"], "text": "Have you started looking at housing for next year?", "kind": "yesno", "save_as": "housing_started",
+     "branches": {
+       "yes": [{"type": "say", "text": "Nice, you're ahead of the game."}],
+       "no": [{"type": "say", "text": "That's okay. It's a good thing to start thinking about soon. Your Peer Mentor can tell you how it worked for them."}]
+     }},
+    {"type": "ask", "months": ["october"], "text": "What are your favorite fall activities? And any big plans for a Halloween costume? Keep an eye out for the LLC's Halloween events!", "kind": "text", "save_as": "fall_fun",
+     "acks": ["That sounds fun!", "Love it."]},
+
+    {"type": "ask", "months": ["november"], "text": "What are your plans for Thanksgiving break?", "kind": "text", "save_as": "thanksgiving_plans",
+     "acks": ["That sounds nice. I hope you get to relax."]},
+    {"type": "ask", "months": ["november"], "text": "What's your favorite Thanksgiving dish, or your favorite fall dessert?", "kind": "text", "save_as": "favorite_food",
+     "acks": ["Yum. I don't eat, but that sounds great."]},
+    {"type": "ask", "months": ["november"], "text": "A lot of students are figuring out housing for next year around now. How is that going for you?", "kind": "text", "save_as": "housing_update",
+     "acks": ["Thanks for the update. Your Peer Mentor is happy to talk it through if you want."]},
+    {"type": "ask", "months": ["november"], "text": "Registration for next semester is coming up. Have you met with your advisor or started looking at classes?", "kind": "yesno", "save_as": "registration_ready",
+     "branches": {
+       "yes": [{"type": "say", "text": "Great, you're on track."}],
+       "no": [
+         {"type": "say", "text": "That's okay, there's still time. Meeting with your advisor before registration opens makes it a lot easier."},
+         {"type": "resources", "topics": ["advising"]}
+       ]
+     }},
+
+    {"type": "ask", "months": ["december"], "text": "Do you have any plans for winter break?", "kind": "text", "save_as": "winter_break",
+     "acks": ["That sounds nice. You've earned a break."]},
+    {"type": "ask", "months": ["december"], "text": "On a scale of one to five, how ready do you feel for finals?", "kind": "scale", "save_as": "finals_ready",
+     "branches": {
+       "low": [
+         {"type": "say", "text": "That's okay, there's still time to make progress. Pick the class you're most worried about and start there, in short blocks with breaks."},
+         {"type": "resources", "topics": ["tutoring"]},
+         {"type": "flag", "level": "note", "reason": "Finals stress: student feels underprepared (low priority follow-up)."}
+       ],
+       "mid": [{"type": "say", "text": "Sounds like you're on your way. Practice problems and explaining ideas out loud are great ways to find gaps."}],
+       "high": [{"type": "say", "text": "That's great. Remember to get some sleep before each exam. It really helps memory."}]
+     }},
+    {"type": "ask", "months": ["december"], "text": "Is there anything the LLC could do to help with stress at the end of the semester?", "kind": "text", "save_as": "stress_ideas",
+     "acks": ["Thanks. Your Peer Mentor and the LLC team will see that idea."]},
+
+    {"type": "ask", "text": "Is there anything you're having trouble with this month? It could be a class, friends or roommates, missing home, or anything else. You can always say skip.", "kind": "text", "save_as": "struggles",
+     "for_mentor": true, "mentor_reason": "Student mentioned something they are having trouble with this month (see transcript).",
+     "acks": ["Thank you for telling me. Your Peer Mentor is the best person to talk that through with, so I'll make a note for them to follow up."]},
+    {"type": "resources", "from_answer": "struggles", "quiet_if_none": true},
+
+    {"type": "ask", "text": "Is there anything the LLC team or your Peer Mentor can help you with right now?", "kind": "text", "save_as": "for_mentor",
+     "for_mentor": true, "mentor_reason": "Student asked the LLC team or their Peer Mentor for help (see transcript).",
+     "acks": ["Got it. I'll make sure your Peer Mentor sees that."]},
+
+    {"type": "events"}
+  ]
+}

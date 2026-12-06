@@ -52,6 +52,13 @@ DEFAULT_FACE: str = os.environ.get("GIGI_FACE", "lima")
 HAS_SPEECH: bool = True
 HAS_VISEME: bool = True
 HAS_HEARING: bool = True
+# Push-to-talk foot pedal (perception/push_to_talk.py): auto = use it when plugged in, on, or off.
+PUSH_TO_TALK: str = os.environ.get("GIGI_PUSH_TO_TALK", "auto").lower()
+PUSH_TO_TALK_DEVICE: str = os.environ.get("GIGI_PTT_DEVICE", "")
+# Audio kept after the pedal is released, so the last word is not clipped (seconds).
+PUSH_TO_TALK_RELEASE_TAIL: float = float(os.environ.get("GIGI_PTT_RELEASE_TAIL", "0.4"))
+# Longest single hold before the robot stops recording on its own (seconds).
+PUSH_TO_TALK_MAX_HOLD: float = float(os.environ.get("GIGI_PTT_MAX_HOLD", "120"))
 HAS_VISION: bool = True
 HAS_MOVEMENT: bool = IS_ROBOT or VIRTUAL_ROBOT  # virtual mode uses a software joint model, never servos
 HAS_CONVERSATION: bool = True

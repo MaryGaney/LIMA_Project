@@ -38,6 +38,8 @@ class VirtualHearing:
         self.silence_duration = SILENCE_DURATION
         self._raw_buf_duration = 2.0
         self.stream_lock = threading.Lock()
+        # No foot pedal in virtual mode: every typed line counts, as if the pedal were held.
+        self.push_to_talk = None
         self.bridge = get_bridge()
 
     # ------------------------------------------------------------------

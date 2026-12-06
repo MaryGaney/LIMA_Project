@@ -44,6 +44,8 @@ dependencies = [
 robot = [
     "smbus2>=0.4.3",
     "gpiod>=2.1.0",
+    # Push-to-talk foot pedal (perception/push_to_talk.py)
+    "evdev>=1.6; sys_platform == 'linux'",
 ]
 perception = [
     "mediapipe>=0.10.0",
