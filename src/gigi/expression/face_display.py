@@ -128,14 +128,15 @@ class Face:
 
     def __init__(
         self,
-        character: str = "fuzzy",
+        character: str | None = None,
         full_screen: bool = True,
         activity: str | None = None,
     ) -> None:
         """Initialize assets, graphics resources, and the idle display.
 
         Args:
-            character: Configured character name.
+            character: Configured character name; ``None`` selects
+                ``config.DEFAULT_FACE``.
             full_screen: Select fullscreen or a half-sized window.
             activity: Optional initial activity asset directory.
 
@@ -162,6 +163,9 @@ class Face:
         self.preloaded_image = None
         self.guidance = None
         self.guidance_images = {}
+        # Resting expression (see set_mood); "neutral" is the classic idle face.
+        self.mood = "neutral"
+        self._mood_parts: dict[str, tuple[str, str]] = {}
         self.set_activity(activity_name=activity)
 
         # Graphics initialization must occur in the application's display thread.
@@ -282,8 +286,7 @@ class Face:
             print(f"[Face] Error loading visual feedback icons: {e}")
 
         # Render immediately rather than leaving a black startup window.
-        idle_face = {part: ("idle", "1") for part in global_parts}
-        face_image = self.set_face(idle_face)
+        face_image = self.set_face({})
         self.display_face(face_image)
 
     def set_activity(self, activity_name: str | None) -> None:
@@ -374,8 +377,15 @@ class Face:
                     )
                     file_name = f"{file_name}_slice_{i}.png"
 
-                    if save:
-                        image = Image.open(f"{image_name}{i:03}.png")
+                    # Re-slice only when the slice is missing or older than
+                    # its source frame, so unchanged assets stay untouched.
+                    source_file = f"{image_name}{i:03}.png"
+                    stale = (
+                        not os.path.exists(file_name)
+                        or os.path.getmtime(source_file) > os.path.getmtime(file_name)
+                    )
+                    if save and stale:
+                        image = Image.open(source_file)
                         width, height = image.size
                         sliced_image = image.crop((
                             0,
@@ -468,7 +478,8 @@ class Face:
     ) -> t.Any:
         """Composite selected sprites into one unscaled face image.
 
-        Missing parts use their ``("idle", "1")`` sprite. Parts are stacked in
+        Missing parts use the current mood's sprite (see ``set_mood``), which is
+        ``("idle", "1")`` for the default neutral mood. Parts are stacked in
         ``global_parts`` order, normally Eyes, Nose, then Mouth. Native NumPy
         arrays or Pygame surfaces avoid repeated Pillow conversion; Pillow
         images are supported as a fallback.
@@ -491,14 +502,21 @@ class Face:
             face.display_face(image)
         """
         character = self.character
+        mood_parts = getattr(self, "_mood_parts", {})
         images = {}
         for part in global_parts:
             images[part] = None
         for part, sequence in parts_selected.items():
-            images[part] = character["images"][part][sequence[0]][sequence[1]]
+            name, frame = sequence[0], sequence[1]
+            if part == "Mouth" and name == "talk" and str(frame) == "1" and "Mouth" in mood_parts:
+                # The closed mouth between words follows the mood, so LIMA does
+                # not flash a cheerful smile while saying something serious.
+                name, frame = mood_parts["Mouth"]
+            images[part] = character["images"][part][name][frame]
         for part in global_parts:
             if images[part] is None:
-                images[part] = character["images"][part]["idle"]["1"]
+                name, frame = mood_parts.get(part, ("idle", "1"))
+                images[part] = character["images"][part][name][frame]
 
         if self.IMAGE_OPTION == "cv":
             if isinstance(images["Eyes"], np.ndarray):
@@ -539,6 +557,101 @@ class Face:
                 stacked_image.size,
                 stacked_image.mode,
             )
+
+    # --- Moods: resting expressions shown between animations ---
+
+    def available_moods(self) -> list[str]:
+        """Return the mood names this character defines (always includes neutral)."""
+        return ["neutral", *[m for m in self.character.get("moods", {}) if m != "neutral"]]
+
+    def set_mood(self, mood: str | None, render: bool = True) -> bool:
+        """Make ``mood`` the resting expression and, by default, show it now.
+
+        A mood fills every face part that a running animation does not
+        mention, replaces the closed talking mouth, and selects a matching
+        blink (``blink_sequence``). Characters without a ``moods`` table, or an
+        unknown mood name, fall back to the neutral idle face.
+
+        Args:
+            mood: A key of the character's ``moods`` table, or None for neutral.
+            render: Draw the new resting face immediately when no animation is
+                running and the face (not an image or video) is on screen.
+
+        Returns:
+            True if the requested mood is defined for this character.
+        """
+        moods = self.character.get("moods", {})
+        known = mood in moods
+        name = mood if known else "neutral"
+        spec = moods.get(name, {})
+        self.mood = name
+        self._mood_parts = {part: spec[part] for part in global_parts if part in spec}
+        if (
+            render
+            and getattr(self, "show_face", True)
+            and not getattr(self, "rendering_sequence", False)
+        ):
+            try:
+                self.display_face(self.set_face({}))
+            except Exception as e:  # a missing sprite must never stop a conversation
+                print(f"[Face] Warning: could not draw mood '{name}': {e}")
+        return known or mood in (None, "neutral")
+
+    def blink_sequence(self) -> dict[str, tuple[str, list[str]]]:
+        """Return a one-blink sequence that matches the current mood.
+
+        Returns an empty mapping when the mood's eyes are already closed.
+        """
+        spec = self.character.get("moods", {}).get(self.mood, {})
+        name = spec.get("blink", "blink")
+        if name is None:
+            return {}
+        for seq_name, frames in self.character["part_sequence"].get("Eyes", []):
+            if seq_name == name:
+                return {"Eyes": (name, [str(f) for f in frames])}
+        return basic_sequences.get("blink", {})
+
+    def speaking_eyes(
+        self,
+        duration: float,
+        delay: float = 0.05,
+        rng: t.Any = None,
+    ) -> dict[str, tuple[str, list[str]]]:
+        """Build an eye track with natural blinks for ``duration`` seconds of speech.
+
+        People blink every few seconds while they talk; a face that stares
+        without blinking during a long sentence reads as robotic. The result
+        can be merged with the mouth (viseme) track by ``combine_sequences``.
+
+        Args:
+            duration: Expected speech length in seconds.
+            delay: Frame interval of the returned track in seconds.
+            rng: Optional ``random.Random`` for reproducible tests.
+
+        Returns:
+            ``{"Eyes": (blink_sequence_name, frames)}`` or an empty mapping when
+            the mood has no blink.
+        """
+        import random as _random
+
+        blink = self.blink_sequence()
+        if not blink or duration <= 0 or delay <= 0:
+            return {}
+        rng = rng or _random
+        name, frames = blink["Eyes"]
+        open_frame = frames[0]
+        total = int(duration / delay)
+        track: list[str] = []
+        next_blink = int(rng.uniform(1.2, 3.0) / delay)
+        frame_steps = max(1, int(round(0.06 / delay)))  # about 60 ms per blink frame
+        while len(track) < total:
+            if len(track) >= next_blink:
+                for f in frames[1:-1]:
+                    track.extend([f] * frame_steps)
+                next_blink = len(track) + int(rng.uniform(2.5, 5.5) / delay)
+            else:
+                track.append(open_frame)
+        return {"Eyes": (name, track[:total])}
 
     def display_face(self, image_: t.Any) -> None:
         """Publish a base image and render it with the current overlays.
@@ -1729,8 +1842,7 @@ class Face:
         else:
             self.preloaded_image = None
             self.show_face = True
-            idle_face = {part: ("idle", "1") for part in global_parts}
-            face_image = self.set_face(idle_face)
+            face_image = self.set_face({})
             self.display_face(face_image)
 
     def display_video_file(self, filename: str | None = None) -> None:

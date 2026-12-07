@@ -112,7 +112,6 @@ def main() -> None:
     # --- Robot initialization ---
     # wakeup=True enables the framework's startup look and positioning.
     gigi = Character(
-        character_name="fuzzy",
         wakeup=True,
         activity="Showcase Receptionist",
     )

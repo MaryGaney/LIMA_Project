@@ -26,12 +26,12 @@ You can also run a check-in directly from the Virtual Robot Console's **LIMA che
 
 ## The face
 
-`lima` is now the default face for every activity. It has soft mint eyes on a plum screen, chosen to contrast with the purple body and keep glare low. It is robot-like rather than human, and expressive without being childlike. It blinks, talks, smiles, and looks around using the same frame names as the original face.
+`lima` is the default face for every activity. Since the December 2026 redesign it has glowing aqua eyes, eyebrows and a mouth on a deep navy screen (the "mascot" style), and it changes expression during check-ins: it looks attentive while listening, thinks while it prepares an answer, smiles at good news, looks sympathetic when a student is struggling, and stays calm (never grinning) for serious topics. It blinks while talking and while waiting, and a microphone badge in the top-right corner shows whenever the microphone is on.
 
-The December 2026 redesign makes it friendlier: big round eyes with white highlights, set low and close to a wide smile, small pink cheeks under the eyes, and a softly lit screen. (The first version's large blank eyes, distant mouth, and wide-set cheek marks read as staring, and the cheeks looked like a stretched nose.) Because the features sit lower, `lima` uses its own band split in `face_definitions.py` (Eyes 0-60%, Nose 60-64%, Mouth 64-100%); the generator refuses to write frames that draw into the Nose band.
+See **[LIMA_FACE.md](LIMA_FACE.md)** for the moods, how LIMA picks one, the color themes, and how to change or add expressions.
 
-- Change the design: edit the colors and shapes at the top of `tools/generate_lima_face.py`, then run `python tools/generate_lima_face.py --preview` and look at `data/lima_face_preview.png`.
-- Switch back to the original face: set `GIGI_FACE=fuzzy`.
+- Change the look: `python tools/generate_lima_face.py --theme sunrise` (or `sky`, `lavender`, or `plum` for the v2 mint-on-plum face) uses the classic style; run it without `--theme` for the mascot face. Then restart LIMA.
+- Switch back to the original Gigi face: set `GIGI_FACE=fuzzy`.
 
 ## The voice
 

@@ -123,7 +123,7 @@ class IntroToGigiActivity:
         print("====================================================")
 
         self.gigi: Character = Character(
-            character_name="fuzzy", wakeup=True, activity="Intro to Gigi"
+            wakeup=True, activity="Intro to Gigi"
         )
         self.running: bool = True
         self.stop_event: threading.Event = threading.Event()

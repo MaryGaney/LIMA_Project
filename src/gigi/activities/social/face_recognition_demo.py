@@ -99,7 +99,6 @@ def main() -> None:
     # --- Robot initialization and display configuration ---
     # wakeup=True enables the framework's startup look and motor positioning.
     gigi: Character = Character(
-        character_name="fuzzy",
         wakeup=True,
         activity="Face Recognition Demo",
     )

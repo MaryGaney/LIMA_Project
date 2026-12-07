@@ -77,7 +77,6 @@ def test_follow_face() -> None:
     # Construction selects the character and wakes its motors. If it fails,
     # no fully initialized character is available to clean up here.
     gigi: Character = Character(
-        character_name="fuzzy",
         wakeup=True,
         activity="FollowFaceTest",
     )
