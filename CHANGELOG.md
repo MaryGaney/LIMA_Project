@@ -4,6 +4,23 @@ Record every change under **Unreleased**: what changed, why, files touched, how 
 
 ## Unreleased
 
+### Added: expressive LIMA face (moods, natural blinks, listening badge) (2026-12-07)
+
+**Why:** students should feel LIMA is listening and reacting, without awkward pauses or a stiff, robotic face. The face should match the conversation (warm for good news, sympathetic for struggles, calm for serious topics) and look lighter and more uplifting. The listening status indicator promised in our ethical statement also needed to actually show.
+
+**What:**
+- **New look:** `tools/generate_lima_face.py` v4. The default "mascot" style has glowing aqua eyes, eyebrows and a mouth on a deep navy screen. The eyebrows carry the emotion, thought dots appear while thinking, and open mouths are rounded. The older shapes remain as the "classic" style in four color themes (`--theme sunrise|sky|lavender|plum`); `--compare` shows them all. There are 31 frames (was 15).
+- **Moods:** `listen`, `think`, `happy`, `empathy` and `calm`, each with its own eyes, mouth and blink (frames 16-31). They're registered in `face_definitions.py` (`moods`). `Face.set_mood()` makes a mood the resting face. Parts an animation doesn't use, and the closed mouth between words, follow the mood.
+- **Choosing a mood:** new `mentor/emotion.py` uses transparent keyword rules built on the safety triage. Distress means calm for the rest of the session, struggling means empathy, good news means happy. `checkin.py` shows `listen` while waiting, `think` right after an answer, and the line's mood when speech starts.
+- **Natural motion:** `Face.speaking_eyes()` and `run_character(face_data={"natural_blinks": True})` blink every few seconds while talking, over exactly the speech length. `GigiRobotIO.idle()` blinks while waiting for typing or the pedal. Listening blinks in `robot.py` use the mood's eyes. Muted (text-only) mode shows the line's mood instead of always smiling.
+- **Listening badge:** `Assets/face/listening_ear.png` is now a transparent microphone badge. The old one was an RGB image with a checkerboard painted in, which showed as a gray square.
+- Robot sync: `tools/bt_fleet_updater.py` (run by `update_gigis_bt.bat`) only copied the `fuzzy` face slices. It now also copies `lima_face.*.png` and the listening badge.
+- Docs: new `docs/LIMA_FACE.md` (with images), updated `docs/LIMA_MENTOR.md` and `CLAUDE.md`. Tests: new `tests/test_lima_expressions.py`, added to CI.
+
+**Validation:** unit tests: `test_lima_expressions` (17 tests) passes. `test_local_subsystems`, `test_activity_logic` and `test_bluetooth_compatibility` pass. `test_lima_mentor` and `test_virtual_robot` show the same 3 errors as before these changes (see known gaps). Virtual: a full December `monthly_checkin` was run on the virtual robot under Xvfb with the real face renderer. Faces were recorded per frame: listen, then think about 0.25 s after each answer, empathy for "stressed about my CS exam" and a finals rating of 2, happy for the greeting and "trivia night was so fun", and blinks during speech. Not run on the physical robot.
+
+**Known gaps:** keyword rules miss sarcasm and indirect language. Colors and the badge are unchecked on the 7-inch screen.
+
 ### Fixed: LIMA changes re-applied on top of upstream's Bluetooth update (2026-12-06)
 
 **Why:** merging upstream's Bluetooth SSH and fleet-updater changes (85b4868, f542f1e) into `main` resolved every conflict in favor of upstream. That dropped LIMA code from 20 shared files and left `main` unable to start: `config.py` used `VIRTUAL_ROBOT` without defining it, and the daemon's LIST reply called a missing `_mentor_checkins()`.

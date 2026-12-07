@@ -16,7 +16,7 @@ This repository is being adapted from Gigi, an educational robot for children, i
 - **Human in the loop** for review of anything the robot logs or decides.
 
 **What exists (prototype, see `docs/LIMA_MENTOR.md`):**
-- the `lima` face (default) and the Piper voice `en_US-sam-medium` with speed and pitch settings
+- the `lima` face (default; "mascot" style: aqua features and eyebrows on navy) with moods (`listen`, `think`, `happy`, `empathy`, `calm`) picked by `mentor/emotion.py`, natural blinks, and a microphone badge while listening (see `docs/LIMA_FACE.md`), and the Piper voice `en_US-sam-medium` with speed and pitch settings
 - typed input and mute
 - push-to-talk USB foot pedal (`perception/push_to_talk.py`): the microphone is used only while it is held, and the robot waits without re-prompting
 - five scripted check-ins in `Assets/mentor/checkins/`, with consent, skip/stop, and memory of reviewed profile facts. One-on-ones are **monthly**: `monthly_checkin` asks every-month questions plus month-specific ones (steps with `"months"`; September to December so far)
@@ -49,7 +49,7 @@ Do not ship child-oriented behavior as mentor behavior. Escalation, identity, an
 - `tests/`: `unittest` tests for logic, local subsystems, Flask routes, and the virtual robot.
 - `Setup/` and `tools/`: Orange Pi provisioning, backup, synchronization, and deployment.
 - `tools/`: also `generate_lima_face.py` (face frames), `download_voices.py` and `voice_audition.py` (Piper voices).
-- `docs/`: `LIMA_MENTOR.md`, `VIRTUAL_ROBOT.md`, `TESTING_GUIDE.md`, diagrams, and the interactive tutorial (`docs/tutorial/gigi_explorer.html`).
+- `docs/`: `LIMA_MENTOR.md`, `LIMA_FACE.md`, `VIRTUAL_ROBOT.md`, `TESTING_GUIDE.md`, diagrams, and the interactive tutorial (`docs/tutorial/gigi_explorer.html`).
 
 ## Development and validation
 

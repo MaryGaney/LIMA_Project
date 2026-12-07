@@ -498,14 +498,26 @@ class Character:
             self.face.display_image_file(filename=None)
             face_parts = []
             if face_data:
+                face_delay = face_data.get('delay', 0.5)
                 if 'parts' in face_data:
-                    face_parts.append([0.5, face_data['parts']])
+                    if face_data['parts']:
+                        face_parts.append([face_delay, face_data['parts']])
                 elif 'sequence' in face_data:
-                    face_parts.append([0.5, basic_sequences[face_data['sequence']]])
+                    face_parts.append([face_delay, basic_sequences[face_data['sequence']]])
                 if 'guidance' in face_data:
                     self.face.guidance = face_data['guidance']
             if viseme_sequence is not None:
                 face_parts.append([self.speech.sample_rate, viseme_sequence])
+                if (
+                    face_data and face_data.get('natural_blinks')
+                    and hasattr(self.face, 'speaking_eyes')
+                ):
+                    # Blink now and then while talking, over exactly the length of the speech.
+                    frames = max((len(v[1]) for v in viseme_sequence.values()), default=0)
+                    step = self.speech.sample_rate / 2
+                    eyes = self.face.speaking_eyes(frames * self.speech.sample_rate, delay=step)
+                    if eyes:
+                        face_parts.append([step, eyes])
             if len(face_parts) > 0:
                 face_sequence, min_delay = self.face.combine_sequences(sequences=face_parts)
                 if speech_thread:
@@ -886,11 +898,17 @@ class Character:
                             next_eye_move_time = time.time() + random.uniform(2.0, 5.0)
 
                     if time.time() >= next_blink_time:
-                        self.face.generate_face(
-                            parts_selected=basic_sequences["blink"],
-                            stop_event=stop_event,
-                            delay=0.08
+                        # Blink with the current mood's eyes (e.g. LIMA's listening face).
+                        blink = (
+                            self.face.blink_sequence()
+                            if hasattr(self.face, "blink_sequence") else basic_sequences["blink"]
                         )
+                        if blink:
+                            self.face.generate_face(
+                                parts_selected=blink,
+                                stop_event=stop_event,
+                                delay=0.06
+                            )
                         next_blink_time = time.time() + random.uniform(3.0, 6.0)
                     else:
                         if self.face.IMAGE_OPTION == "cv" and getattr(self.face, 'show_face', True):
@@ -1105,11 +1123,17 @@ class Character:
                             next_eye_move_time = time.time() + random.uniform(2.0, 5.0)
 
                     if time.time() >= next_blink_time:
-                        self.face.generate_face(
-                            parts_selected=basic_sequences["blink"],
-                            stop_event=stop_event,
-                            delay=0.08
+                        # Blink with the current mood's eyes (e.g. LIMA's listening face).
+                        blink = (
+                            self.face.blink_sequence()
+                            if hasattr(self.face, "blink_sequence") else basic_sequences["blink"]
                         )
+                        if blink:
+                            self.face.generate_face(
+                                parts_selected=blink,
+                                stop_event=stop_event,
+                                delay=0.06
+                            )
                         next_blink_time = time.time() + random.uniform(3.0, 6.0)
                     else:
                         if self.face.IMAGE_OPTION == "cv" and getattr(self.face, 'show_face', True):

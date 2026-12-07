@@ -30,7 +30,7 @@ import re
 import time
 from typing import Any, Callable, Protocol
 
-from gigi.mentor import safety
+from gigi.mentor import emotion, safety
 from gigi.mentor.store import PROFILE_FIELDS, MentorStore
 
 STOP_WORDS = {"stop", "end", "quit", "/end", "end session", "stop please", "i want to stop"}
@@ -110,6 +110,7 @@ class CheckinRunner:
         self._rate = None
         self._pedal_hint_given = False
         self._shared: set[str] = set()
+        self.feeling = emotion.NEUTRAL_FEELING  # how the student seems, from their last reply
 
     # ------------------------------------------------------------------
     # Talking and listening
@@ -137,21 +138,41 @@ class CheckinRunner:
 
         return re.sub(r"\{([\w.]+)\}", sub, text)
 
+    def _mood(self, mood: str, now: bool = True) -> None:
+        """Show a facial expression, if the robot has a face (see mentor/emotion.py)."""
+        set_mood = getattr(self.io, "set_mood", None)
+        if callable(set_mood):
+            try:
+                set_mood(mood, now=now)
+            except Exception:
+                pass
+
+    def _wait(self, seconds: float) -> None:
+        """Wait between polls; a robot with a face keeps blinking meanwhile."""
+        idle = getattr(self.io, "idle", None)
+        if callable(idle):
+            idle(seconds)
+        else:
+            self.sleep(seconds)
+
     def say(self, text: str) -> None:
         text = self.render(text)
         session = self._refresh()
         self.store.add_message(session["id"], "robot", text)
+        # The face changes when the line starts playing, so "thinking" covers speech synthesis.
+        self._mood(emotion.mood_for_line(text, self.feeling), now=False)
         self.io.say(text, muted=bool(session.get("muted")))
 
     def get_reply(self) -> str | None:
         """Next student reply (typed or spoken). Returns None for skip; raises EndSession for stop."""
         session = self._refresh()
+        self._mood(emotion.LISTEN)
         text = self.store.take_typed(session["id"])
         channel = "typed"
         if text is None and session["mode"] == "type":
             deadline = self.clock() + self.typed_timeout
             while text is None and self.clock() < deadline:
-                self.sleep(self.poll)
+                self._wait(self.poll)
                 session = self._refresh()
                 if session["status"] == "ended":
                     raise EndSession()
@@ -174,6 +195,9 @@ class CheckinRunner:
         lowered = text.lower().strip(" .!")
         if lowered in STOP_WORDS:
             raise EndSession()
+        if text:
+            self.feeling = emotion.read_student(text)
+            self._mood(emotion.THINK)
         self._triage(text)
         if not text or lowered in SKIP_WORDS:
             return None
@@ -201,6 +225,7 @@ class CheckinRunner:
                                      "and let go when you're done. You can also type."))
         retries = 0
         while True:
+            self._mood(emotion.LISTEN)
             deadline = self.clock() + self.typed_timeout
             while True:
                 pedal = self._pedal()
@@ -209,7 +234,7 @@ class CheckinRunner:
                 if self.clock() >= deadline:
                     self.say("I'll stop here for now since I haven't heard back. You can start a new check-in any time.")
                     raise EndSession()
-                self.sleep(self.poll)
+                self._wait(self.poll)
                 session = self._refresh()
                 if session["status"] == "ended":
                     raise EndSession()
@@ -221,6 +246,7 @@ class CheckinRunner:
                 return text, "voice"
             # The pedal was pressed but nothing was understood: ask again instead of skipping.
             retries += 1
+            self.feeling = emotion.NEUTRAL_FEELING
             self.say(self.config.get("push_to_talk_retry",
                                      "Sorry, I didn't catch that. Hold the pedal down the whole time you're talking, "
                                      "then let go."))
@@ -235,6 +261,7 @@ class CheckinRunner:
     def _triage(self, text: str) -> None:
         result = safety.assess(text)
         if result.level == "urgent":
+            self.feeling = emotion.DISTRESS  # calm face for the rest of the session
             self.store.flag_session(self.session["id"], "urgent", result.reason)
             for line in self.config["crisis"]["message"]:
                 self.say(line)
@@ -251,6 +278,7 @@ class CheckinRunner:
     def get_reply_raw(self) -> str:
         """A reply without further triage (used right after crisis resources)."""
         session = self._refresh()
+        self._mood(emotion.LISTEN)
         text = self.store.take_typed(session["id"])
         if text is None and session["mode"] != "type":
             text = self.io.listen()
@@ -319,6 +347,7 @@ class CheckinRunner:
                 value = parse_scale(answer or "")
             if value is not None:
                 branch_key = "low" if value <= 2 else "mid" if value == 3 else "high"
+                self.feeling = emotion.feeling_from_scale(value)
         elif answer and kind == "yesno":
             value = parse_yesno(answer)
             branch_key = None if value is None else ("yes" if value else "no")
