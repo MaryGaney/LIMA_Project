@@ -5,9 +5,9 @@ Commands:
     gigi start        Start the background daemon (Bluetooth + TCP server).
     gigi verify       Run hardware and cognitive subsystem tests.
     gigi calibrate    Run the interactive motor calibration wizard.
-    gigi web          Start the web-based Activity Planner.
     gigi demo         Run a demonstration of robot capabilities.
     gigi virtual      Start the Virtual Robot Console (test activities without hardware).
+    gigi run          Run one activity in this terminal (for example mentor_checkin).
     gigi lima         Start the LIMA web app (student check-ins + mentor/staff portal).
     gigi lima-user    Manage LIMA staff accounts.
 
@@ -23,16 +23,10 @@ Usage examples:
     Launch interactive motor calibration:
         gigi calibrate
 
-    Start the web planner on the default port (5000) or a custom port:
-        gigi web
-        gigi web --port 8080
-        gigi web --host 127.0.0.1 --port 8080 --debug
-
     Run the robot demonstration:
         gigi demo
 
 Command-specific dependencies are imported lazily when their handlers run.
-The web planner defaults to host 0.0.0.0, port 5000, and debug mode disabled.
 Verification exits with status 0 on success or 1 on failure. Invoking the CLI
 without a subcommand prints help and exits with status 1; invalid arguments
 are handled by argparse, which normally exits with status 2.
@@ -104,26 +98,6 @@ def cmd_calibrate(args):
     calibrate_main()
 
 
-def cmd_web(args):
-    """Start the web-based Activity Planner.
-
-    Lazily imports the web application and runs its server using the supplied
-    host, port, and debug settings. This handler does not explicitly set an
-    exit code; exceptions or exits from the server propagate to the caller.
-
-    Args:
-        args (argparse.Namespace): Parsed CLI arguments with ``host`` (str,
-            default ``"0.0.0.0"``), ``port`` (int, default 5000), and ``debug``
-            (bool, default False) attributes.
-
-    Returns:
-        None: If the web server returns normally.
-    """
-    print(f"Starting Gigi Web Activity Planner on port {args.port}...")
-    from gigi.interaction.web.app import app
-    app.run(host=args.host, port=args.port, debug=args.debug)
-
-
 def cmd_virtual(args):
     import os
 
@@ -190,38 +164,18 @@ def cmd_demo(args):
 
 
 def cmd_run(args):
-    """Run Werewolf Peer or another registered interactive Gigi activity.
+    """Run a registered Gigi activity as a script in this process.
 
-    Dependencies are imported lazily. Werewolf Peer prints its summary as JSON
-    and exits successfully. Other registered activities run as scripts.
     Unknown activities print the available names and exit with status 1.
     """
     activity = args.activity.lower()
-    if activity in ("werewolf_peer", "werewolf"):
-        import json
-        from gigi.activities.werewolf_peer.werewolf_peer import play_werewolf_peer
-
-        summary = play_werewolf_peer(
-            server_url=args.server_url,
-            room_code=args.room_code,
-            gigi_role=args.gigi_role,
-            condition=args.condition,
-            max_steps=args.max_steps,
-            connect_gigi_hardware=args.connect_gigi_hardware,
-            use_live_vlm=args.use_live_vlm,
-            listen_live=args.listen_live,
-            output_json=args.output_json,
-        )
-        print(json.dumps(summary, indent=2))
-        sys.exit(0)
-
     import runpy
     from gigi.core.daemon import scan_files
 
     demos, _, _ = scan_files()
     info = demos.get(activity)
     if info is None:
-        available = ", ".join(sorted(set(demos) | {"werewolf_peer"}))
+        available = ", ".join(sorted(demos))
         print(
             f"Unknown activity '{args.activity}'. Available activities: {available}",
             file=sys.stderr,
@@ -235,10 +189,8 @@ def main():
     """Parse command-line arguments and dispatch the selected command.
 
     Reads arguments from ``sys.argv`` and supports ``start``, ``verify``,
-    ``calibrate``, ``web``, and ``demo``. Verification accepts zero or more
-    subsystem names, defaulting to ``["all"]``. The web command accepts
-    ``--host`` (default ``"0.0.0.0"``), ``--port`` (integer, default 5000),
-    and ``--debug`` (disabled by default).
+    ``calibrate``, ``virtual``, ``lima``, ``lima-user``, ``demo``, and ``run``.
+    Verification accepts zero or more subsystem names, defaulting to ``["all"]``.
 
     Command handlers lazily import their dependencies only after dispatch.
     This function takes no arguments and does not import those dependencies
@@ -270,18 +222,11 @@ def main():
     parser_calib = subparsers.add_parser("calibrate", help="Calibrate robot motors")
     parser_calib.set_defaults(func=cmd_calibrate)
 
-    # web
-    parser_web = subparsers.add_parser("web", help="Start web activity planner")
-    parser_web.add_argument("--host", default="0.0.0.0", help="Host address")
-    parser_web.add_argument("--port", type=int, default=5000, help="Port number")
-    parser_web.add_argument("--debug", action="store_true", help="Enable debug mode")
-    parser_web.set_defaults(func=cmd_web)
-
     # virtual
     parser_virtual = subparsers.add_parser("virtual", help="Start the Virtual Robot Console (no hardware needed)")
     parser_virtual.add_argument("--host", default="127.0.0.1", help="Host address (keep localhost)")
     parser_virtual.add_argument("--port", type=int, default=5050, help="Port number")
-    parser_virtual.add_argument("--activity", default=None, help="Activity to start immediately, e.g. math_quest")
+    parser_virtual.add_argument("--activity", default=None, help="Activity to start immediately, e.g. mentor_checkin_monthly_checkin")
     parser_virtual.add_argument("--no-browser", action="store_true", help="Do not open a browser window")
     parser_virtual.set_defaults(func=cmd_virtual)
 
@@ -304,37 +249,8 @@ def main():
     parser_demo.set_defaults(func=cmd_demo)
 
     # run
-    parser_run = subparsers.add_parser(
-        "run", help="Run an interactive Gigi activity (e.g., werewolf_peer)"
-    )
-    parser_run.add_argument(
-        "activity",
-        default="werewolf_peer",
-        nargs="?",
-        help="Activity name (e.g., werewolf_peer, story_game, mastermind)",
-    )
-    parser_run.add_argument(
-        "--server-url", default="embedded", help="WerewolfAppServer URL or embedded"
-    )
-    parser_run.add_argument(
-        "--room-code", default="GIGI-STUDY", help="Werewolf room code"
-    )
-    parser_run.add_argument(
-        "--gigi-role",
-        default="Troublemaker",
-        choices=["Troublemaker", "Robber", "Seer", "Werewolf"],
-    )
-    parser_run.add_argument("--condition", default="C3_Social_VLA_Fun_Gigi_Peer")
-    parser_run.add_argument(
-        "--max-steps",
-        type=int,
-        default=None,
-        help="Maximum discussion/polling steps",
-    )
-    parser_run.add_argument("--connect-gigi-hardware", action="store_true")
-    parser_run.add_argument("--use-live-vlm", action="store_true")
-    parser_run.add_argument("--listen-live", action="store_true")
-    parser_run.add_argument("--output-json", default=None)
+    parser_run = subparsers.add_parser("run", help="Run a Gigi activity in this terminal (e.g., mentor_checkin)")
+    parser_run.add_argument("activity", help="Activity name (e.g., mentor_checkin, alive_mode)")
     parser_run.set_defaults(func=cmd_run)
 
     args = parser.parse_args()

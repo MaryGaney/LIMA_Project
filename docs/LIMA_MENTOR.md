@@ -1,6 +1,6 @@
 # LIMA Peer Mentor Features
 
-LIMA is the peer-mentor version of the Gigi robot for first-year students in the Luddy Living Learning Center. This guide covers the new face, the gender-neutral voice and speed control, typed conversations, the one-on-one check-in activities, and the web app where Peer Mentors and staff review check-ins.
+LIMA is the peer-mentor version of the Gigi robot for first-year students in the Luddy Living Learning Center. This guide covers the new face, the voice, typed conversations, conversational replies, starting LIMA from the Gigi app, the one-on-one check-in activities, and the web app where Peer Mentors and staff review check-ins.
 
 Everything here is a **prototype for testing**. See [Before using with real students](#before-using-with-real-students).
 
@@ -38,24 +38,52 @@ The December 2026 redesign makes it friendlier: big round eyes with white highli
 | | |
 | --- | --- |
 | Engine | [Piper](https://github.com/OHF-Voice/piper1-gpl): neural TTS that runs in real time on CPUs like the Orange Pi's RK3588 |
-| Default voice | `en_US-sam-medium`, trained on the open **Sam** non-binary voice dataset (Accenture Labs / CereProc), Apache-2.0 |
-| Speed | 0.6x to 1.6x. Staff set the default; students set their own per check-in |
+| Default voice | `en_US-amy-medium` (about 199 Hz), picked by the team in December 2026 as natural, slightly higher, semi-feminine but gender-neutral. The earlier default, `en_US-sam-medium` (open non-binary **Sam** dataset, Apache-2.0), still works |
+| Speed | 1.1x by default (a little faster sounds more natural); 0.6x to 1.6x |
 | Pitch | Optional shift of -4 to +4 semitones |
 | Fallback | If Piper or the voice file is missing, the robot uses its previous voice (Nix TTS) |
 
-Settings are stored in `data/settings/voice.json` on each robot. The robot rereads them before every sentence, so changes from the web app apply immediately. Staff can change them in the web app under **Robot voice**.
+**Developers only.** Students, Peer Mentors, and staff cannot change the voice: the web app has no voice page and students no longer have a speed slider. Developers set it in `data/settings/voice.json` on each robot (keys `engine`, `voice`, `rate`, `pitch_semitones`); the robot rereads it before every sentence. The team's setting is `{"engine": "piper", "voice": "en_US-amy-medium", "speaker_id": null, "rate": 1.1, "pitch_semitones": 0.0}`; `tools/lima_bt_packages.py` writes it to the robot.
 
 **Choosing a voice.** No synthetic voice is heard as gender-neutral by every listener, and pitch alone does not make a voice sound neutral. Pick by listening, ideally with LLC students:
 
 ```powershell
 python tools/download_voices.py en_US-libritts_r-medium   # optional: 904-speaker voice for more candidates
-python tools/voice_audition.py --pitch -1.5
+python tools/download_voices.py en_US-amy-medium en_US-hfc_female-medium en_US-lessac-medium en_US-kristin-medium en_US-ljspeech-medium
+python tools/voice_audition.py            # 1.1x speed, also tries +2 semitones
 # open data/voice_audition/index.html
 ```
 
-The audition page plays the same three mentor lines in each candidate voice and shows its median pitch. For reference, Sam measured 151 Hz. The page also shows the exact settings to copy into **Robot voice**.
+The audition page plays the same mentor lines in each candidate voice (including "makerspace" and Peer Mentor names) and shows its median pitch. For reference, Sam measured 149 Hz, Amy 199 Hz, and HFC Female 204 Hz. `--band 160 200` sets the pitch range to try, `--rate` the speed. The page shows the `voice.json` settings for each sample.
 
-**Licenses.** The `piper-tts` package is GPL-3.0-or-later; this project is Apache-2.0. It is an optional extra (`pip install -e ".[voice]"`). Check with your instructor before redistributing a robot image that includes it. Voice models have their own licenses (listed on each voice's model card): Sam is Apache-2.0, and LibriTTS-R is CC BY 4.0, which requires attribution.
+**Licenses.** The `piper-tts` package is GPL-3.0-or-later; this project is Apache-2.0. It is an optional extra (`pip install -e ".[voice]"`). Check with your instructor before redistributing a robot image that includes it. Voice models have their own licenses (listed on each voice's model card): Sam is Apache-2.0, LibriTTS-R is CC BY 4.0 (requires attribution), and Amy's card only says "see https://github.com/MycroftAI/mimic3-voices", so confirm Amy's license before redistributing an image with it.
+
+## Pronunciation and Peer Mentor names
+
+`mentor_config.json` has a `pronunciations` table (spoken spelling only; the transcript keeps the real word), for example "makerspace" is said "make her space". The `peer_mentors` roster lists the LLC's Peer Mentors; a `say` entry fixes how LIMA pronounces a name (Bhumika "Boom-ick-uh", Lison "Lee-zohn", Sammi "Sam-ee"). Add new words or names there.
+
+## Conversational replies (on-robot language model)
+
+On light questions (classes, major, hobbies, events, breaks; steps marked `"react": true`), LIMA answers like a peer instead of only "Thanks": one short comment and one follow-up question, for example "Oh nice, how are you liking INFO-I 101 so far?". The follow-up answer is kept with the check-in for review. Rules (`src/gigi/mentor/reactions.py`):
+
+- The model runs **on the robot** with [Ollama](https://ollama.com) (`llm_replies` in `mentor_config.json`, default `qwen2.5:1.5b`), so student answers never leave the robot. Any other provider is refused.
+- No reply when safety triage found anything in the answer; questions about struggles are never marked `react`. Crisis responses stay scripted.
+- Replies are at most two sentences, checked by the safety triage, and dropped if they look like advice, links, or medical or counseling talk.
+- If the model is missing, slow (`timeout_seconds`, 12), or odd, LIMA uses its scripted acknowledgement.
+- No retrieval of LLC facts (RAG) yet. Turn replies off with `"enabled": false` or the environment variable `LIMA_LLM_REPLIES=off`.
+
+Install once per robot (needs internet): `curl -fsSL https://ollama.com/install.sh | sh`, then `ollama pull qwen2.5:1.5b`. Not yet tested on the Orange Pi; check that a reply comes back within the timeout.
+
+## Starting LIMA from the Gigi app
+
+The Gigi app (`gigi-app` repository) has a **LIMA** tab:
+
+1. Connect to the robot over Bluetooth on the Console tab (desktop Chrome or the Android app).
+2. Press **I want to talk with LIMA**, choose the check-in, then **Talk out loud** (runs it on the robot with the microphone and pedal) or **Type on my phone**.
+3. **Type on my phone** turns on the LIMA web page on the robot (daemon command `lima_web`) and shows a QR code for `http://<robot-ip>:5080/student`. The student scans it on the same Wi-Fi, types their name and pronouns, and LIMA starts the check-in. A second QR code opens the Peer Mentor / staff login.
+4. Admin login and student management stay on the robot's web page; nothing about students is stored in the app.
+
+The daemon commands are `lima_web`, `lima_web_stop`, and `lima_web_status`; each replies with `{"status": "lima_web", "running", "student_url", "staff_url", "has_admin", ...}`. The page is off after every boot. While it runs, the daemon starts check-ins that students begin on their phones (the web page cannot send its own command while the app holds the daemon's single connection). Create the first admin on the robot with `gigi lima-user add <username> --role admin`, and mentors with `--role mentor`. Known gaps: plain HTTP on the local network, local passwords, and the student page trusts the typed name.
 
 ## Typing instead of talking
 
@@ -99,7 +127,7 @@ Five sample check-ins are in `Assets/mentor/checkins/`:
 | `resource_finder` | The student asks a question; LIMA points to a resource or to a person and never guesses |
 
 Every check-in follows the same order:
-1. LIMA asks for the student's name, unless they gave it in the web app.
+1. LIMA asks "What is your name?", unless they gave it in the web app (where they can also set or update their pronouns).
 2. It explains what it keeps, who reads it, and when it will tell staff.
 3. It asks for consent. If the student says no, nothing is kept.
 4. It greets the student, mentioning things it remembers from earlier visits.
@@ -133,8 +161,10 @@ Run on the robot with `gigi lima --host 0.0.0.0`. Roles:
 | Role | Can |
 | --- | --- |
 | mentor | Review check-ins and edit profiles for their assigned students and unassigned students |
-| staff | Everything mentors can, for all students; assign mentors; delete profiles; set the robot voice |
+| staff | Everything mentors can, for all students; assign mentors; delete profiles |
 | admin | Everything staff can, plus manage accounts and read the audit log |
+
+Student profile fields (classes, major, hobbies, what they look forward to, events they enjoy) are large text boxes; whole sentences are kept as written, without parsing.
 
 **Reviewing a check-in:**
 1. Open the check-in from **Check-ins**. Urgent and follow-up check-ins are listed first.
@@ -162,25 +192,39 @@ The robot daemon still prints activity output, including recognized speech, to t
 
 ## Running on the Orange Pi
 
-**Getting code onto the robot.** Flashing the Gigi OS image (see the Gigi website's flashing guide) gives a robot with the code as it was when the image was made. To send your changes, use `tools/sync_to_robot.py` from your laptop while the laptop and the robot are on the same network:
+**Getting code onto the robot.** Flashing the Gigi OS image (see the Gigi website's flashing guide) gives a robot with the code as it was when the image was made. To send your changes, use the professor's Bluetooth fleet updater through the LIMA wrapper. Pair the laptop with the robot (`gigi-<number>`, PIN `198420` if asked), then run:
 
 ```powershell
-python tools/sync_to_robot.py 192.168.1.42     # the robot's IP address (or set ROBOT_IP)
+python tools/lima_bt_update.py --name gigi-198 --once              # send changed files
+python tools/lima_bt_update.py --name gigi-198 --once --check-only # only report differences
 ```
 
-It copies `src/`, `Setup/`, `docs/`, `tools/`, the check-ins, and the LIMA face frames to `/home/orangepi/Code/gigi`. It also installs Piper, the voice, and pedal support if they are missing, restarts `gigi-bluetooth.service` (the daemon the Gigi app talks to), and prints what it found. It uses SSH with your key, or `plink`/`pscp` (PuTTY) with the robot's password. Then check that the code really arrived:
+`tools/lima_bt_update.py` runs `tools/bt_fleet_updater.py` unchanged and only adds LIMA's files to its list: `Assets/mentor/` (check-ins), `Assets/face/lima_face.*.png`, and `tools/download_voices.py`. The updater already sends `src/gigi/` and `Setup/`, converts Windows line endings, verifies every file by hash, keeps the motor calibration, and restarts `gigi-bluetooth.service` (or reboots if the boot configuration changed). It does not send `Resources/` (models) or `data/` (student data), and it does not delete files you removed locally. Do not use `update_gigis_bt.bat` or `bt_fleet_updater.py` directly for LIMA robots: they leave out the check-ins and the LIMA face.
 
-1. The output shows `Restart service: OK`, `Service status: active`, a `ROBOT READY:` line, and `Foot pedal on robot:` with the pedal's name (plug it in first).
-2. The robot's screen shows the new face after the daemon restarts.
+**Voice and pedal packages, over Bluetooth (no internet on the robot).** Run once per robot, with the robot paired:
+
+```powershell
+python tools/lima_bt_packages.py --name gigi-198 --check-only   # what is missing
+python tools/lima_bt_packages.py --name gigi-198                # download, send, install
+```
+
+It downloads Piper and its dependencies as prebuilt wheels for the robot (Linux aarch64, Python 3.10), the `evdev` source (no prebuilt aarch64 wheel exists, so the robot compiles it and needs `gcc`), and the Amy voice into `data/lima_packages/` (git-ignored). It then connects like the fleet updater (Bluetooth SSH through `plink`), asks the robot what it already has, sends only what is missing in 2 MB chunks that resume if the link drops (each file checked by SHA-256), runs `pip install --no-index` in the robot's venv, and writes the team's voice to `data/settings/voice.json` (`--keep-voice-settings` leaves it alone). The full install log is `/tmp/lima_install_bt.log` on the robot. Bluetooth is slow: the first run can send about 130 MB, so expect tens of minutes; run it again after an interruption and it continues. It never restarts the Bluetooth service.
+
+**With internet on the robot** (Wi-Fi from the Gigi web app, or Ethernet shared from the laptop), `python tools/sync_to_robot.py 192.168.1.42` installs the same packages with pip on the robot and reports whether the pedal is plugged in. It copies no files and never restarts the Bluetooth service. It logs in with an SSH key without a passphrase (or PuTTY's `plink` with the robot's password for a plain address).
+
+Then check that it all arrived:
+
+1. The updater ends with `[SUCCESS] Updated & verified`, and `lima_bt_packages.py` (or `sync_to_robot.py`) prints `Piper voice: OK` and `Foot pedal support (evdev): OK`.
+2. The robot's screen shows the LIMA face after the service restarts.
 3. From the Gigi app, `list` shows `available_mentor_checkins`, and `run mentor_checkin_monthly_checkin` starts a check-in. When you press the pedal, the robot shows the listening icon. When you let go, it answers.
-4. If something looks old, run `ssh orangepi@<robot-ip> "journalctl -u gigi-bluetooth -n 50"` and look for `[PushToTalk] Foot pedal ready`.
+4. If something looks old, look at `journalctl -u gigi-bluetooth -n 50` on the robot for `[PushToTalk] Foot pedal ready`.
 
-`sync_to_robot.py` copies files over the robot's copy. It does not delete files you removed locally, and it does not send `Resources/` (models) or `data/` (student data).
+**If the robot drops off Bluetooth.** Plug a USB keyboard into the robot, press Ctrl+Alt+F3, log in (`orangepi` / `orangepi`), and run `sudo systemctl status gigi-bluetooth.service --no-pager`. A script copied from a Windows checkout with CRLF line endings stops the service; `cd ~/Code/gigi && sudo sed -i 's/\r$//' Setup/*.sh Setup/*.py Setup/orangepi-hardware-optimization && sudo systemctl restart gigi-bluetooth.service` fixes it. Ctrl+Alt+F1 returns to the face.
 
-- `Setup/setup_orangepi.sh` installs Piper, downloads the Sam voice, installs pedal support (`evdev`), and adds the user to the `input` group.
+- `Setup/setup_orangepi.sh` installs Piper, downloads the default voice, installs pedal support (`evdev`), and adds the user to the `input` group.
 - Check-ins appear in the daemon's `list` reply as `available_mentor_checkins`. The mobile app can start one with `run mentor_checkin_monthly_checkin`.
 - The robot refuses to start any activity until its motors are calibrated. This is the existing safety lockout.
-- The daemon accepts one client at a time. While the mobile app is connected, the web app cannot start a check-in.
+- The daemon accepts one client at a time. A web app started from the Gigi app (`lima_web`) still starts check-ins through the daemon's watcher; a web app started by hand (`gigi lima`) cannot while the mobile app is connected.
 
 None of this has been tested on an Orange Pi yet. On the robot, check that:
 1. `python -c "import piper"` works.

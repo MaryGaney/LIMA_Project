@@ -17,8 +17,6 @@ from gigi.core.daemon import (
     main,
     scan_files,
     find_script,
-    scan_activity_plans,
-    scan_custom_interactions,
     ExecutionManager,
     ConnectionWrapper,
 )

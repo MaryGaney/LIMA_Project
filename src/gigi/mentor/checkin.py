@@ -3,7 +3,7 @@ Runs a LIMA one-on-one check-in script (Assets/mentor/checkins/*.json).
 
 Step types:
   say        {"text"}                               robot says a line
-  ask        {"text", "kind", "save_as", "acks", "branches", "if_profile", "unless_profile", "for_mentor"}
+  ask        {"text", "kind", "save_as", "acks", "branches", "if_profile", "unless_profile", "for_mentor", "react"}
              kind: text | list | scale (1-5 -> low/mid/high) | yesno
              save_as fields listed in store.PROFILE_FIELDS become profile proposals for staff review
   resources  {"topics": [...]} or {"from_answer": "<save_as>"}
@@ -15,13 +15,21 @@ months (one-on-ones are monthly, so each month can have its own questions).
 An ask with "for_mentor": true flags a note for the Peer Mentor unless the student
 says there's nothing; "mentor_reason" sets the flag text. A resources step with
 "quiet_if_none": true says nothing when no resource matches (instead of saying
-LIMA doesn't know and flagging the question).
+LIMA doesn't know and flagging the question). An ask with "react": true gets a
+short conversational reply from the on-robot language model (a comment and one
+follow-up question, see mentor/reactions.py) when the answer raised no safety
+concern; otherwise, or if the model is unavailable, the scripted acks are used.
 
 Text can use {name}, {profile.<field>}, and {answer.<save_as>}.
 Students can say or type "skip" for any question and "stop" to end.
 
-The robot is reached through a small I/O object (``say``, ``listen``, ``set_rate``), so
-the same runner drives the real robot, the virtual robot, and unit tests.
+Spoken lines go through mentor_config.json's "pronunciations" and the Peer Mentor
+roster ("say"), so the voice says "make her space" while the transcript keeps
+"makerspace". Voice speed and pitch are developer settings (core/voice_settings.py),
+not something students change.
+
+The robot is reached through a small I/O object (``say``, ``listen``), so the same
+runner drives the real robot, the virtual robot, and unit tests.
 """
 
 from __future__ import annotations
@@ -66,7 +74,24 @@ class EndSession(Exception):
 class RobotIO(Protocol):
     def say(self, text: str, muted: bool = False) -> None: ...
     def listen(self) -> str: ...
-    def set_rate(self, rate: float) -> None: ...
+
+
+def pronunciation_rules(config: dict[str, Any]) -> list[tuple[re.Pattern, str]]:
+    """(pattern, spoken form) pairs from "pronunciations" and the Peer Mentor roster."""
+    words = dict(config.get("pronunciations") or {})
+    for mentor in config.get("peer_mentors") or []:
+        if mentor.get("say") and mentor.get("name"):
+            words.setdefault(mentor["name"], mentor["say"])
+    # Longest first, so "maker space" is replaced before a shorter entry could match inside it.
+    return [(re.compile(r"\b" + r"\s+".join(map(re.escape, word.split())) + r"(s?)\b", re.I), spoken)
+            for word, spoken in sorted(words.items(), key=lambda kv: -len(kv[0]))]
+
+
+def pronounce(text: str, rules: list[tuple[re.Pattern, str]]) -> str:
+    """Text as the voice should say it (only the audio uses this; transcripts keep the spelling)."""
+    for pattern, spoken in rules:
+        text = pattern.sub(lambda m, spoken=spoken: spoken + m.group(1), text)
+    return text
 
 
 def join_list(items: Any) -> str:
@@ -99,15 +124,18 @@ def parse_yesno(text: str) -> bool | None:
 class CheckinRunner:
     def __init__(self, io: RobotIO, store: MentorStore, flow: dict[str, Any], config: dict[str, Any],
                  session: dict[str, Any] | None = None, typed_timeout: float = 900.0, poll: float = 0.3,
-                 clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep):
+                 clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
+                 reactor: Any = None):
         self.io, self.store, self.flow, self.config = io, store, flow, config
+        self.reactor = reactor  # mentor.reactions.Reactor, or None for scripted acks only
+        self._pronunciations = pronunciation_rules(config)
+        self._last_triage = "none"
         self.session = session
         self.typed_timeout, self.poll = typed_timeout, poll
         self.clock, self.sleep = clock, sleep
         self.student: dict[str, Any] | None = None
         self.answers: dict[str, str] = {}
         self._ack_index = 0
-        self._rate = None
         self._pedal_hint_given = False
         self._shared: set[str] = set()
 
@@ -116,10 +144,6 @@ class CheckinRunner:
     # ------------------------------------------------------------------
     def _refresh(self) -> dict[str, Any]:
         self.session = self.store.get_session(self.session["id"]) or self.session
-        rate = float(self.session.get("rate") or 1.0)
-        if rate != self._rate:
-            self._rate = rate
-            self.io.set_rate(rate)
         return self.session
 
     def render(self, text: str) -> str:
@@ -141,7 +165,7 @@ class CheckinRunner:
         text = self.render(text)
         session = self._refresh()
         self.store.add_message(session["id"], "robot", text)
-        self.io.say(text, muted=bool(session.get("muted")))
+        self.io.say(pronounce(text, self._pronunciations), muted=bool(session.get("muted")))
 
     def get_reply(self) -> str | None:
         """Next student reply (typed or spoken). Returns None for skip; raises EndSession for stop."""
@@ -234,6 +258,7 @@ class CheckinRunner:
     # ------------------------------------------------------------------
     def _triage(self, text: str) -> None:
         result = safety.assess(text)
+        self._last_triage = result.level
         if result.level == "urgent":
             self.store.flag_session(self.session["id"], "urgent", result.reason)
             for line in self.config["crisis"]["message"]:
@@ -339,8 +364,25 @@ class CheckinRunner:
         branches = step.get("branches") or {}
         if branch_key and branch_key in branches:
             self.run_steps(branches[branch_key])
-        else:
+        elif not (step.get("react") and self._react(step, answer)):
             self._ack(step)
+
+    def _react(self, step: dict[str, Any], answer: str) -> bool:
+        """A short LLM reply and the student's answer to its question; False to use the scripted ack."""
+        if self.reactor is None or self._last_triage != "none":
+            return False  # anything triage noticed gets the scripted, reviewed wording
+        reply = self.reactor.react(self.render(step["text"]), answer,
+                                   (self.student or {}).get("preferred_name", ""))
+        if not reply:
+            return False
+        self.say(reply)
+        if reply.rstrip().endswith("?"):
+            follow_up = self.get_reply()  # triaged like any reply; "stop" still ends the session
+            if follow_up and step.get("save_as"):
+                self.answers[step["save_as"] + "_followup"] = follow_up
+            if follow_up:
+                self._ack(step)
+        return True
 
     def current_month(self) -> int:
         return time.localtime(self.clock()).tm_mon
@@ -373,10 +415,11 @@ class CheckinRunner:
             self.store.update_session(self.session["id"], started=self.clock())
         name = None
         for _ in range(2):
-            name = self.ask(f"Hi! I'm {self.config.get('robot_name', 'LIMA')}. What name would you like me to call you?")
+            name = self.ask(f"Hi! I'm {self.config.get('robot_name', 'LIMA')}. What is your name?")
             if name:
                 break
-        name = re.sub(r"^(my name is|i'?m|i am|call me|it'?s)\s+", "", (name or "friend").strip(), flags=re.I)
+        name = re.sub(r"^(hi|hello|hey)[,!.]?\s+", "", (name or "friend").strip(), flags=re.I)
+        name = re.sub(r"^(my name is|my name'?s|i'?m|i am|call me|it'?s)\s+", "", name, flags=re.I)
         self.student = self.store.find_or_create_student(name.split(".")[0][:40])
         self.store.update_session(self.session["id"], student_id=self.student["id"])
 
@@ -431,7 +474,6 @@ class CheckinRunner:
                 if self.student:
                     s = self.store.get_session(session_id)
                     self.store.set_pref(self.student["id"], "input_mode", s["mode"])
-                    self.store.set_pref(self.student["id"], "speech_rate", s["rate"])
                     self.store.set_pref(self.student["id"], "muted", bool(s["muted"]))
                     with self.store.connect() as db:
                         db.execute("UPDATE students SET last_seen = ? WHERE id = ?", (self.clock(), self.student["id"]))

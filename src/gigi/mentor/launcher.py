@@ -20,6 +20,10 @@ from gigi.core.config import DEFAULT_TCP_PORT
 
 def start_checkin(flow_id: str, virtual_console: str | None = None, timeout: float = 5.0) -> tuple[bool, str]:
     target = f"mentor_checkin_{flow_id}"
+    if os.environ.get("LIMA_DAEMON_STARTS_PENDING") == "1" and not virtual_console:
+        # Started from the Gigi app (daemon command lima_web): the daemon's watcher picks up
+        # the pending session, even while the Gigi app holds the daemon's one connection.
+        return True, "LIMA will start your check-in in a moment."
     console = virtual_console or os.environ.get("GIGI_VIRTUAL_CONSOLE")
     if console:
         try:

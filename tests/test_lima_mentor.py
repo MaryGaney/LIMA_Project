@@ -30,16 +30,12 @@ class FakeIO:
     def __init__(self, replies):
         self.replies = list(replies)
         self.said = []
-        self.rates = []
 
     def say(self, text, muted=False):
         self.said.append(text)
 
     def listen(self):
         return self.replies.pop(0) if self.replies else "stop"
-
-    def set_rate(self, rate):
-        self.rates.append(rate)
 
 
 class TempStoreCase(unittest.TestCase):
@@ -51,14 +47,15 @@ class TempStoreCase(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_flow(self, flow_id, replies, session=None, month=1):
+    def run_flow(self, flow_id, replies, session=None, month=1, reactor=None):
         """Run a check-in as if it were mid-``month`` (January has no month-specific questions)."""
         import time
 
         io = FakeIO(replies)
         start, base = time.time(), time.mktime((2027, month, 15, 12, 0, 0, 0, 0, -1))
         runner = CheckinRunner(io, self.store, load_flow(flow_id), self.config, session=session,
-                               typed_timeout=0.5, poll=0.01, clock=lambda: base + (time.time() - start))
+                               typed_timeout=0.5, poll=0.01, clock=lambda: base + (time.time() - start),
+                               reactor=reactor)
         return runner.run(), io
 
 
@@ -169,7 +166,7 @@ class TestCheckinRunner(TempStoreCase):
         for text in ["yes", "Midterm in C211", "4", "no"]:
             self.store.post_typed(claimed["id"], text)
         session, io = self.run_flow("exam_prep", [], session=claimed)
-        self.assertEqual(io.rates[0], 1.3, "student's speed applied to the robot voice")
+        self.assertFalse(hasattr(io, "rates"), "students no longer change the robot's speaking speed")
         typed = [m for m in self.store.messages(session["id"]) if m["speaker"] == "student"]
         self.assertTrue(all(m["channel"] == "typed" for m in typed))
         self.assertEqual(session["status"], "ended")
@@ -235,6 +232,143 @@ class TestMonthlyCheckin(TempStoreCase):
         self.assertEqual(runner._match_resources("that was great"), [])
         self.assertIn("tutoring", runner._match_resources("I need tutoring"))
         self.assertNotIn("bus", runner._match_resources("my business class"))
+
+
+class FakeReactor:
+    """Stands in for the on-robot language model."""
+
+    def __init__(self, reply="Oh nice, how are you liking it so far?"):
+        self.reply, self.calls = reply, []
+
+    def react(self, question, answer, student_name=""):
+        self.calls.append((question, answer))
+        return self.reply
+
+
+class TestConversationalReplies(TempStoreCase):
+    # first_meeting: name, consent, classes (react), major (react), hobbies (react), ...
+    def test_reply_and_follow_up_on_light_topics(self):
+        reactor = FakeReactor()
+        session, io = self.run_flow("first_meeting", ["Casey", "yes", "INFO-I 101 and C211", "It's fun",
+                                                      "skip", "stop"], reactor=reactor)
+        self.assertEqual(reactor.calls[0][1], "INFO-I 101 and C211")
+        self.assertIn("Oh nice, how are you liking it so far?", io.said)
+        students = [m["text"] for m in self.store.messages(session["id"]) if m["speaker"] == "student"]
+        self.assertIn("It's fun", students, "the answer to LIMA's follow-up question is kept in the transcript")
+
+    def test_no_reply_after_a_safety_concern(self):
+        reactor = FakeReactor()
+        self.run_flow("first_meeting", ["Casey", "yes", "C211 but I'm really stressed and overwhelmed", "stop"],
+                      reactor=reactor)
+        self.assertEqual(reactor.calls, [], "triaged answers get the scripted wording, not the model")
+
+    def test_struggles_never_get_model_replies(self):
+        for path in (PROJECT_ROOT / "Assets" / "mentor" / "checkins").glob("*.json"):
+            text = path.read_text(encoding="utf-8")
+            for key in ("struggles", "for_mentor", "hardest_change", "hardest_start", "resource_question"):
+                for line in text.splitlines():
+                    if f'"save_as": "{key}"' in line:
+                        self.assertNotIn('"react": true', line, f"{path.name}: {key}")
+
+    def test_model_failure_falls_back_to_scripted_ack(self):
+        reactor = FakeReactor(reply=None)
+        session, io = self.run_flow("first_meeting", ["Casey", "yes", "C211", "stop"], reactor=reactor)
+        self.assertEqual(len(reactor.calls), 1)
+        self.assertEqual(session["status"], "ended")
+
+    def test_clean_reply(self):
+        from gigi.mentor.reactions import clean_reply
+
+        self.assertEqual(clean_reply('LIMA: "Nice! How is it going? Also this. And more."'), "Nice! How is it going?")
+        self.assertIsNone(clean_reply("You should see a therapist about that."))
+        self.assertIsNone(clean_reply("Check https://example.com for more."))
+        self.assertIsNone(clean_reply(""))
+
+    def test_reactor_only_uses_on_robot_model(self):
+        from gigi.mentor.reactions import make_reactor
+
+        self.assertIsNone(make_reactor({"llm_replies": {"enabled": True, "provider": "azure"}}))
+        self.assertIsNone(make_reactor({"llm_replies": {"enabled": False}}))
+        self.assertIsNotNone(make_reactor({"llm_replies": {"enabled": True, "provider": "ollama"}}))
+
+
+class TestNameAndPronunciation(TempStoreCase):
+    def test_asks_what_is_your_name(self):
+        session, io = self.run_flow("exam_prep", ["My name is Jordan", "no"])
+        self.assertTrue(io.said[0].endswith("What is your name?"))
+        self.assertEqual(self.store.get_student(session["student_id"])["preferred_name"], "Jordan")
+
+    def test_spoken_pronunciations_keep_transcript_spelling(self):
+        from gigi.mentor.checkin import pronounce, pronunciation_rules
+
+        rules = pronunciation_rules(self.config)
+        self.assertEqual(pronounce("Study night in the Makerspace.", rules), "Study night in the make her space.")
+        self.assertEqual(pronounce("Ask Bhumika or Sammi", rules), "Ask Boom-ick-uh or Sam-ee")
+        self.assertEqual(pronounce("Sammie", rules), "Sammie")
+        names = [m["name"] for m in self.config["peer_mentors"]]
+        self.assertEqual(len(names), 15)
+        self.assertIn("Lison", names)
+
+
+class TestLimaWebService(TempStoreCase):
+    class FakeProc:
+        def __init__(self, *a, **kw):
+            self.args, self.env, self.code = a[0], kw.get("env", {}), None
+
+        def poll(self):
+            return self.code
+
+        def terminate(self):
+            self.code = 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    def make(self, busy=False):
+        from gigi.mentor.web_service import LimaWebService
+
+        self.started, self.procs = [], []
+
+        def popen(*a, **kw):
+            self.procs.append(self.FakeProc(*a, **kw))
+            return self.procs[-1]
+
+        return LimaWebService(start_checkin=lambda flow: self.started.append(flow) or True,
+                              is_busy=lambda: busy, store_factory=lambda: self.store, popen=popen, poll=3600)
+
+    def test_start_status_stop(self):
+        svc = self.make()
+        self.assertFalse(svc.status("10.0.0.5")["running"])
+        st = svc.start("10.0.0.5")
+        self.assertTrue(st["running"])
+        self.assertEqual(st["student_url"], "http://10.0.0.5:5080/student")
+        self.assertEqual(st["staff_url"], "http://10.0.0.5:5080/login")
+        self.assertIn("--host", self.procs[0].args)
+        self.assertEqual(self.procs[0].env["LIMA_DAEMON_STARTS_PENDING"], "1")
+        svc.start("10.0.0.5")
+        self.assertEqual(len(self.procs), 1, "starting twice keeps one web server")
+        self.assertFalse(svc.stop()["running"])
+
+    def test_watcher_starts_web_checkins_once(self):
+        svc = self.make()
+        s = self.store.create_session("monthly_checkin", mode="type")
+        self.assertEqual(svc.check_pending(), s["id"])
+        self.assertIsNone(svc.check_pending(), "a session is launched only once")
+        self.assertEqual(self.started, ["monthly_checkin"])
+
+    def test_watcher_waits_while_robot_busy(self):
+        svc = self.make(busy=True)
+        self.store.create_session("monthly_checkin", mode="type")
+        self.assertIsNone(svc.check_pending())
+        self.assertEqual(self.started, [])
+
+    def test_launcher_defers_to_watcher(self):
+        from gigi.mentor import launcher
+
+        with mock.patch.dict(os.environ, {"LIMA_DAEMON_STARTS_PENDING": "1"}):
+            ok, message = launcher.start_checkin("monthly_checkin")
+        self.assertTrue(ok)
+        self.assertIn("moment", message)
 
 
 class TestStoreLifecycle(TempStoreCase):
@@ -318,23 +452,32 @@ class TestPortal(TempStoreCase):
         self.login("mentor1", "mentor-password-1")
         self.assertEqual(self.client.get(f"/conversations/{s['id']}").status_code, 404)
         self.assertEqual(self.client.get(f"/students/{student['id']}").status_code, 404)
-        self.assertEqual(self.client.get("/voice").status_code, 403)
+        self.assertEqual(self.client.get("/voice").status_code, 404, "voice settings are developer-only")
         self.assertEqual(self.client.get("/users").status_code, 403)
 
     def test_kiosk_start_typed_chat(self):
         with mock.patch("gigi.mentor.launcher.start_checkin", return_value=(True, "ok")) as start:
             r = self.client.post("/student", data={"csrf": self.csrf(), "name": "Morgan", "flow": "monthly_checkin",
-                                                   "mode": "type", "rate": "1.4"})
+                                                   "mode": "type", "rate": "1.4", "pronouns": "they/them"})
         self.assertEqual(r.status_code, 302)
         start.assert_called_once()
         token = r.headers["Location"].rsplit("/", 1)[-1]
         s = self.store.get_session_by_token(token)
-        self.assertEqual((s["mode"], s["rate"]), ("type", 1.4))
+        self.assertEqual((s["mode"], s["rate"]), ("type", 1.0), "students cannot change the voice speed")
+        self.assertEqual(self.store.get_student(s["student_id"])["pronouns"], "they/them")
         self.client.post(f"/student/api/{token}/say", json={"text": "hello"})
         self.assertEqual(self.store.take_typed(s["id"]), "hello")
         self.client.post(f"/student/api/{token}/settings", json={"rate": 9, "mode": "talk", "muted": True})
         s = self.store.get_session(s["id"])
-        self.assertEqual((s["mode"], s["muted"], s["rate"]), ("talk", 1, 1.6))
+        self.assertEqual((s["mode"], s["muted"], s["rate"]), ("talk", 1, 1.0))
+        # A later check-in can update the pronouns.
+        with mock.patch("gigi.mentor.launcher.start_checkin", return_value=(True, "ok")):
+            self.client.post("/student", data={"csrf": self.csrf(), "name": "Morgan", "flow": "monthly_checkin",
+                                               "mode": "type", "pronouns": "she/they"})
+        self.assertEqual(self.store.get_student(s["student_id"])["pronouns"], "she/they")
+        page = self.client.get("/student").get_data(as_text=True)
+        self.assertIn("What is your name?", page)
+        self.assertNotIn('name="rate"', page)
 
     def test_kiosk_hides_chat_after_session_ends(self):
         s = self.store.create_session("monthly_checkin", status="ended")
@@ -355,7 +498,7 @@ class TestVoiceSettings(unittest.TestCase):
         v = validate({"rate": 5, "pitch_semitones": -10, "voice": "../../etc/passwd", "speaker_id": "12"})
         self.assertEqual(v["rate"], 1.6)
         self.assertEqual(v["pitch_semitones"], -4.0)
-        self.assertEqual(v["voice"], "en_US-sam-medium")
+        self.assertEqual(v["voice"], "en_US-amy-medium")
         self.assertEqual(v["speaker_id"], 12)
 
     def test_save_and_tag(self):
@@ -366,7 +509,7 @@ class TestVoiceSettings(unittest.TestCase):
             save_voice_settings({"rate": 1.25}, path=path)
             s = load_voice_settings(path)
             self.assertEqual(s["rate"], 1.25)
-            self.assertEqual(voice_tag(s, "piper"), "en_US-sam-medium-r1.25-p+0.0")
+            self.assertEqual(voice_tag(s, "piper"), "en_US-amy-medium-r1.25-p+0.0")
 
     def test_engine_falls_back_when_piper_missing(self):
         from gigi.core import voice_settings as vs

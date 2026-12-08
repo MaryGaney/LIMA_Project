@@ -4,11 +4,11 @@
   "description": "A first one-on-one: classes, interests, and how the student is settling in.",
   "steps": [
     {"type": "say", "text": "It's nice to meet you, {name}. I'd love to learn a little about you so I can be more helpful."},
-    {"type": "ask", "text": "What classes are you taking this semester?", "kind": "list", "save_as": "classes",
+    {"type": "ask", "text": "What classes are you taking this semester?", "kind": "list", "save_as": "classes", "react": true,
      "acks": ["Thanks! That sounds like a full schedule.", "Got it, thanks for sharing."]},
-    {"type": "ask", "text": "What is your major, or a major you're thinking about?", "kind": "text", "save_as": "major",
+    {"type": "ask", "text": "What is your major, or a major you're thinking about?", "kind": "text", "save_as": "major", "react": true,
      "acks": ["That's a great area.", "Nice, thanks for telling me."]},
-    {"type": "ask", "text": "What do you like to do for fun outside of class? Are you thinking about joining any clubs?", "kind": "list", "save_as": "hobbies",
+    {"type": "ask", "text": "What do you like to do for fun outside of class? Are you thinking about joining any clubs?", "kind": "list", "save_as": "hobbies", "react": true,
      "acks": ["That sounds fun!", "Cool, I'll remember that."]},
     {"type": "ask", "text": "On a scale of one to five, how settled in do you feel at IU so far?", "kind": "scale", "save_as": "settled_rating",
      "branches": {
@@ -21,7 +21,7 @@
        "mid": [{"type": "say", "text": "That's really common in the first few weeks. It usually gets easier."}],
        "high": [{"type": "say", "text": "That's great to hear!"}]
      }},
-    {"type": "ask", "text": "Is there anything you're looking forward to this semester?", "kind": "text", "save_as": "looking_forward",
+    {"type": "ask", "text": "Is there anything you're looking forward to this semester?", "kind": "text", "save_as": "looking_forward", "react": true,
      "acks": ["That sounds exciting.", "I hope it goes great."]},
     {"type": "events"}
   ]

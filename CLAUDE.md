@@ -16,18 +16,22 @@ This repository is being adapted from Gigi, an educational robot for children, i
 - **Human in the loop** for review of anything the robot logs or decides.
 
 **What exists (prototype, see `docs/LIMA_MENTOR.md`):**
-- the `lima` face (default) and the Piper voice `en_US-sam-medium` with speed and pitch settings
+- the `lima` face (default) and the Piper voice `en_US-amy-medium` at 1.1x speed (developer-only settings)
 - typed input and mute
 - push-to-talk USB foot pedal (`perception/push_to_talk.py`): the microphone is used only while it is held, and the robot waits without re-prompting
 - five scripted check-ins in `Assets/mentor/checkins/`, with consent, skip/stop, and memory of reviewed profile facts. One-on-ones are **monthly**: `monthly_checkin` asks every-month questions plus month-specific ones (steps with `"months"`; September to December so far)
 - keyword safety triage (`mentor/safety.py`)
 - the LIMA web app (`gigi lima`): kiosk + mentor/staff review that deletes transcripts after review or retention
+- conversational replies on light check-in questions (`mentor/reactions.py`, steps marked `"react": true`) from an on-robot Ollama model only, skipped after any safety triage; pronunciations and the Peer Mentor roster in `mentor_config.json`
+- the Gigi app's LIMA tab (`gigi-app` repo) starts check-ins over Bluetooth and turns on the robot's LIMA web page (daemon `lima_web`, `mentor/web_service.py`) with QR codes for phones and staff login
+- voice settings are developer-only (`data/settings/voice.json`); students and staff cannot change them
 
 **Still open:**
 - urgent flags notify nobody automatically
 - local passwords instead of IU SSO, and no HTTPS
 - the kiosk trusts typed identity
 - event and crisis text is sample text awaiting LLC staff; resources and FAQ answers come from the 2026-27 Peer Mentor training but still need staff review. Major requirements reference: `docs/knowledge/luddy_major_requirements_2026-27.md`
+- the on-robot LLM replies and the default voice are untested on the Orange Pi; the default voice is not chosen yet
 - older LLM prompts are still child-oriented: `interaction/manager.py`, `core/conversation.py`, `core/robot.py`, and `interaction/safety_filter.py`
 
 Do not ship child-oriented behavior as mentor behavior. Escalation, identity, and data-handling changes need explicit team and LLC decisions. Keep crisis responses scripted (never LLM-generated) and keep a human reviewing everything the robot logs.
@@ -38,18 +42,18 @@ Do not ship child-oriented behavior as mentor behavior. Escalation, identity, an
 - `src/gigi/hardware/`: PCA9685 motor controller, calibration, camera, and NPU integration.
 - `src/gigi/perception/`: vision, hearing, speech recognition, speaker ID, and pronunciation.
 - `src/gigi/expression/`: animated face, speech output, visemes, and motor movement/gestures.
-- `src/gigi/interaction/`: lesson planning, strategies, safety filtering, runners (`runner.py` for `activity_plan_*`, `custom_runner.py` for `custom_interaction_*`), LLM providers, and the Flask planner (`web/`).
-- `src/gigi/activities/`: reading fluency, Mastermind, Math Quest, Story Game, scripted lessons, and social activities. Each is a standalone script that builds its own `GigiRobot`.
+- `src/gigi/interaction/`: LLM providers (`llm/`) and the behavior safety filter. The children's lesson planner, strategies, runners, and Flask planner were removed (December 2026).
+- `src/gigi/activities/`: `mentor/mentor_checkin.py` (LIMA check-ins), `alive_mode/` (idle behavior), and `scripted/` (the graph engine used by motor calibration). Each activity is a standalone script that builds its own `GigiRobot`. The children's activities were removed (December 2026); upstream merges will show modify/delete conflicts for them, which are resolved by keeping them deleted.
 - `src/gigi/mentor/`: LIMA peer-mentor features. `store.py` (SQLite at `data/lima/lima.db`: profiles, transcripts, inbox, flags, staff, audit); `checkin.py` (engine for `Assets/mentor/checkins/*.json`); `safety.py` (triage); `launcher.py` (starts check-ins via the daemon or the virtual console); `robot_io.py`; `portal/` (the `gigi lima` web app). The runner is `activities/mentor/mentor_checkin.py`; the daemon routes `mentor_checkin_<id>` to it.
 - `src/gigi/core/voice_settings.py`: robot voice (engine, voice, speed, pitch) in `data/settings/voice.json`, read by `expression/speech.py` before every sentence.
 - `src/gigi/virtual/`: virtual robot (stand-in hearing, speech, vision, servos, LLM routing, face mirror), the Virtual Robot Console (`console/`), and the conversation sandbox.
 - `src/gigi/verification/`: hardware and AI diagnostics; some commands access real devices.
-- `Assets/`: lesson plans (`activity_plan_*`), custom interactions (`custom_interaction_*`), activity content, and media.
+- `Assets/`: `mentor/` (check-ins and `mentor_config.json`), `face/` (face sprites, including `lima_face.*`), `Motor_Calibration/` (calibration wizard), `Demo/` and `audio/` (used by `gigi demo` and speech).
 - `Resources/`: speech and ML models (Git LFS). Avoid changing or replacing model files unless requested.
 - `tests/`: `unittest` tests for logic, local subsystems, Flask routes, and the virtual robot.
 - `Setup/` and `tools/`: Orange Pi provisioning, backup, synchronization, and deployment.
 - `tools/`: also `generate_lima_face.py` (face frames), `download_voices.py` and `voice_audition.py` (Piper voices).
-- `docs/`: `LIMA_MENTOR.md`, `VIRTUAL_ROBOT.md`, `TESTING_GUIDE.md`, diagrams, and the interactive tutorial (`docs/tutorial/gigi_explorer.html`).
+- `docs/`: `LIMA_MENTOR.md`, `VIRTUAL_ROBOT.md`, `TESTING_GUIDE.md`, `BLUETOOTH_SSH_GUIDE.md`, and `knowledge/`.
 
 ## Development and validation
 
@@ -81,7 +85,7 @@ To check behavior end to end without hardware, run `gigi virtual`, start the act
 ## Runtime and hardware safety
 
 - `gigi` is the CLI entry point (`gigi --help`); `gigi-verify` is the diagnostic entry point.
-- `gigi web --host 127.0.0.1 --port 5000` starts the Flask activity planner, and `gigi virtual` starts the Virtual Robot Console on `127.0.0.1:5050`. Keep both bound to localhost for local development (`gigi web` defaults to `0.0.0.0`, so pass `--host`).
+- `gigi lima` starts the LIMA web app on `127.0.0.1:5080`, and `gigi virtual` starts the Virtual Robot Console on `127.0.0.1:5050`. Keep both bound to localhost for local development (only the robot serves `gigi lima --host 0.0.0.0`).
 - `gigi demo`, `python tools/interactive_session.py`, `gigi verify all`, and several verification commands can open the display, camera, microphone, speakers, or other devices. Read the selected command before running it.
 - `GIGI_IS_ROBOT` overrides runtime detection. If running on a Linux workstation for software-only testing, set `GIGI_IS_ROBOT=false` (or use `GIGI_VIRTUAL=1`, which forces it) before starting Python; Linux otherwise defaults to robot mode and may try to open I2C hardware.
 - On a non-Linux workstation without virtual mode, `HAS_MOVEMENT` is disabled and the PCA9685 controller's PWM calls are no-ops. In virtual mode, `VirtualMovement` runs the real trajectory code against a recording controller and shows **commanded** joint positions. Neither is a servo or physics simulation. Do not claim a movement was physically validated unless it was observed on hardware.
@@ -99,4 +103,4 @@ To check behavior end to end without hardware, run `gigi virtual`, start the act
 - Explain whether validation is unit, integration, virtual (simulated), or physical. Never describe no-op hardware calls or the virtual joint model as physical validation.
 - Update the relevant README or docs when setup, CLI, student-facing behavior, test procedure, data handling, or hardware safety changes.
 - Record every change in `CHANGELOG.md` under **Unreleased**: what changed, why, files touched, how it was validated, and known gaps.
-- Preserve unrelated working-tree edits. Do not overwrite model binaries, calibration, credentials, or user-generated data. (The Spanish Vosk model files under `Resources/vosk-model-small-es-0.42/` currently show as modified because the working tree holds Git LFS pointer files; run `git lfs pull` rather than committing them.)
+- Preserve unrelated working-tree edits. Do not overwrite model binaries, calibration, credentials, or user-generated data.

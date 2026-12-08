@@ -17,16 +17,21 @@
   </div>
   <h2>What LIMA remembers</h2>
   <p class="muted">LIMA uses these to greet the student and ask follow-up questions next time.</p>
-  <div class="grid">
-    <div><label for="classes">Classes (comma separated)</label><input type="text" id="classes" name="classes" value="{{ (s.profile.classes or [])|join(', ') }}"></div>
-    <div><label for="hobbies">Hobbies (comma separated)</label><input type="text" id="hobbies" name="hobbies" value="{{ (s.profile.hobbies or [])|join(', ') }}"></div>
-    <div><label for="major">Major / interests</label><input type="text" id="major" name="major" value="{{ s.profile.major or '' }}"></div>
-    <div><label for="looking_forward">Looking forward to</label><input type="text" id="looking_forward" name="looking_forward" value="{{ s.profile.looking_forward or '' }}"></div>
-    <div><label for="event_preference">Event preference</label><input type="text" id="event_preference" name="event_preference" value="{{ s.profile.event_preference or '' }}"></div>
+  <div class="memory-fields">
+    <div><label for="classes">Classes (separate with commas)</label>
+      <textarea id="classes" name="classes" rows="4">{{ (s.profile.classes or [])|join(', ') }}</textarea></div>
+    <div><label for="hobbies">Hobbies and clubs (separate with commas)</label>
+      <textarea id="hobbies" name="hobbies" rows="4">{{ (s.profile.hobbies or [])|join(', ') }}</textarea></div>
+    <div><label for="major">Major / interests</label>
+      <textarea id="major" name="major" rows="3">{{ s.profile.major or '' }}</textarea></div>
+    <div><label for="looking_forward">Looking forward to</label>
+      <textarea id="looking_forward" name="looking_forward" rows="3">{{ s.profile.looking_forward or '' }}</textarea></div>
+    <div><label for="event_preference">Events they enjoy</label>
+      <textarea id="event_preference" name="event_preference" rows="3">{{ s.profile.event_preference or '' }}</textarea></div>
   </div>
-  <p class="muted">Preferences: input {{ s.prefs.input_mode or 'talk' }}, speech speed {{ s.prefs.speech_rate or 1.0 }}{{ ', voice muted' if s.prefs.muted }}</p>
+  <p class="muted">Preferences: input {{ s.prefs.input_mode or 'talk' }}{{ ', voice muted' if s.prefs.muted }}</p>
   <label for="staff_notes">Staff notes (never spoken by LIMA)</label>
-  <textarea id="staff_notes" name="staff_notes" rows="3">{{ s.staff_notes }}</textarea>
+  <textarea id="staff_notes" name="staff_notes" rows="5">{{ s.staff_notes }}</textarea>
   <p><button>Save profile</button></p>
 </form>
 

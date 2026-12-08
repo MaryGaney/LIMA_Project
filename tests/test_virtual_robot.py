@@ -257,7 +257,7 @@ class TestVirtualConsoleAPI(unittest.TestCase):
     def test_activity_list_excludes_calibration(self):
         data = self.client.get("/api/activities").get_json()
         targets = [a["target"] for a in data["core"]]
-        self.assertIn("math_quest", targets)
+        self.assertIn("alive_mode", targets)
         self.assertFalse(any("calibrat" in t for t in targets))
         self.assertEqual(self.client.post("/api/run", json={"target": "calibrate_motors"}).status_code, 404)
         self.assertEqual(self.client.post("/api/run", json={"target": "no_such_activity"}).status_code, 404)

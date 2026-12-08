@@ -41,10 +41,10 @@ Gigi's software stack is organized into clean, modular layers following clean ar
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                      ACTIVITIES & APPLICATIONS                          │
-│   Reading Fluency  •  Mastermind  •  Story Game  •  Math Quest  •  Alive │
+│   LIMA mentor check-ins  •  LIMA web app  •  Alive (idle) mode          │
 ├─────────────────────────────────────────────────────────────────────────┤
 │                   INTERACTION & COGNITIVE PLANNING                      │
-│   Interaction Manager  •  Strategy Catalog  •  Safety Filter  •  LLM    │
+│   Check-in engine  •  Safety triage  •  Safety Filter  •  LLM clients   │
 ├───────────────────────────────────┬─────────────────────────────────────┤
 │         PERCEPTION LAYER          │          EXPRESSION LAYER           │
 │  • Vision (Face / Gaze / Emotion) │  • Animated Face Display (Pygame/CV)│
@@ -82,7 +82,7 @@ gigi/
 │   └── scripts/                   # Shell scripts for hardware initialization on boot
 ├── tests/                         # Automated unit & subsystem test suite (31 tests)
 │   ├── test_local_subsystems.py   # Tests core, HAL, perception, expression, CLI
-│   └── test_activity_logic.py     # Tests Mastermind, Math Quest, Story Game, Script Graphs
+│   └── test_lima_mentor.py        # Tests LIMA check-ins, web app, voice, and face
 ├── tools/
 │   ├── interactive_session.py     # Live interactive camera, face, mic & speech runner
 │   └── deploy.py                  # SSH & Rsync deployment tool for physical Orange Pi
@@ -92,8 +92,9 @@ gigi/
 │       ├── hardware/              # Hardware Abstraction Layer (HAL) & simulation
 │       ├── perception/            # Computer vision, hearing, speaker recognition
 │       ├── expression/            # Screen rendering, speech synthesis, gestures
-│       ├── interaction/           # Educational planning, turn-taking, safety, LLM
-│       ├── activities/            # Integrated educational games and social behaviors
+│       ├── interaction/           # LLM clients and behavior safety filter
+│       ├── mentor/                # LIMA check-ins, safety triage, storage, web app
+│       ├── activities/            # LIMA check-in runner, alive mode, scripted engine
 │       ├── verification/          # Standalone verification & diagnostic subsystem
 │       └── cli.py                 # Unified command-line interface entry point (`gigi`)
 ├── motorData.json                 # Hardware motor pin assignments and channel mapping
@@ -133,23 +134,18 @@ gigi/
 - **`visemes.py`**: Synchronizes facial mouth visemes with speech waveform envelopes for realistic lip movements.
 - **`movement.py` & `gesture_definitions.py`**: Generates smooth multiaxis kinematic trajectories using S-curve interpolation across 6 degrees of freedom (neck, torso, left/right shoulder, left/right elbow).
 
-### 5. Interaction Engine (`gigi.interaction`)
-*(Integrated from the legacy `Zhennan/` activity controller)*
-- **`planner.py`**: Curriculum and pedagogical activity planner.
-- **`manager.py`**: Turn-taking interaction manager mediating conversational flow between child and robot.
-- **`strategies.py`**: Catalog of pedagogical and social strategies (encouragement, scaffolding, self-disclosure, hints).
-- **`safety_filter.py`**: Safety filter inspecting LLM outputs and user inputs for age-appropriate language.
+### 5. Interaction (`gigi.interaction`)
+- **`safety_filter.py`**: Safety filter inspecting LLM outputs and user inputs (still child-oriented; see CLAUDE.md).
 - **`llm/`**: Pluggable multi-provider client supporting local **Ollama** models, OpenAI API, and Azure OpenAI.
-- **`web/`**: Lightweight Flask web application providing a graphical user interface for designing interaction plans and previewing pedagogical strategies.
+
+The children's lesson planner, strategy catalog, interaction runners, and Flask planner were removed for LIMA (see CHANGELOG.md). LIMA's own features are in `gigi.mentor` (see `docs/LIMA_MENTOR.md`).
 
 ### 6. Activities (`gigi.activities`)
-*(Integrated from legacy `Demo/` and `Scripts/`)*
-- **`reading_fluency/`**: Interactive reading fluency tutor with karaoke-style word highlighting and phoneme pronunciation assistance.
-- **`mastermind/`**: Color and number logic codebreaker game with automated deduction solvers.
-- **`story_game/`**: Vision-based interactive scavenger and story game where children present real-world objects to the camera.
-- **`math_quest/`**: Mental arithmetic challenge with spoken question generation and speech-parsed numeric answers.
-- **`alive_mode/`**: Autonomous social presence behavior with natural gaze shifts, blinking, face tracking, and subtle breathing gestures.
-- **`scripted/`**: Directed graph activity engine (`ScriptGraph`) running reproducible lessons (`Ferris Wheel`, `Bilingual Lego`, `Halloween`).
+- **`mentor/`**: `mentor_checkin.py` runs a LIMA one-on-one check-in (`Assets/mentor/checkins/`).
+- **`alive_mode/`**: Autonomous social presence behavior with natural gaze shifts, blinking, face tracking, and subtle breathing gestures (the robot's idle mode).
+- **`scripted/`**: Directed graph engine (`ScriptGraph`) used by the motor calibration wizard.
+
+The children's activities (Reading Fluency, Mastermind, Math Quest, Story Game, Werewolf, Dance, social demos, and the Ferris/Lego/Halloween lessons) were removed for LIMA.
 
 ### 7. Verification (`gigi.verification`)
 *(Standalone package)*
@@ -328,16 +324,16 @@ gigi verify mic
 gigi verify face
 gigi verify llm
 
-# 2. Launch the Web Activity Planner (visual curriculum builder)
-gigi web --host 127.0.0.1 --port 5000
-# Open http://localhost:5000 in your browser
+# 2. Launch the LIMA web app (student check-ins + mentor/staff review)
+gigi lima
+# Open http://localhost:5080 in your browser
 
 # 3. Launch interactive robot capabilities demo
 gigi demo
 
 # 4. Test activities on the virtual robot (no hardware)
 gigi virtual
-gigi virtual --activity math_quest
+gigi virtual --activity mentor_checkin_monthly_checkin
 
 # 5. Calibrate robot servo limits (when connected to physical robot)
 gigi calibrate

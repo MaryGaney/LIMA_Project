@@ -25,16 +25,15 @@ Protocol:
     are ``command`` and ``name``; command-specific fields include ``ssid``,
     ``password``, ``plan``, ``interaction``, and ``images``. For example::
 
-        {"command": "run", "name": "reading_fluency"}
+        {"command": "run", "name": "mentor_checkin_monthly_checkin"}
         {"command": "wifi_connect", "ssid": "RobotLab", "password": "secret"}
-        {"command": "save_plan", "name": "lesson", "plan": {"steps": []}}
 
     Supported JSON commands are ``run``, ``calibrate``, ``stop``, ``status``,
     ``list``, ``wifi_scan`` / ``wifi-scan``, ``wifi_status`` / ``wifi-status``,
     ``wifi_connect`` / ``wifi-connect``, ``sleep`` / ``pause``, ``wake``,
-    ``identify`` / ``wave``, ``save_plan``, ``save_custom_interaction``, and
-    ``exit``. Most commands also accept a plain-text form, such as
-    ``run reading_fluency``; unrecognized plain-text input is treated as a
+    ``identify`` / ``wave``, ``lima_web`` / ``lima_web_stop`` / ``lima_web_status``,
+    and ``exit``. Most commands also accept a plain-text form, such as
+    ``run alive_mode``; unrecognized plain-text input is treated as a
     script name.
 
     Responses are newline-terminated JSON dictionaries with a ``status`` field
@@ -83,7 +82,6 @@ from typing import Any, Callable, TextIO
 
 from gigi.core.config import (
     PROJECT_ROOT,
-    ASSETS_DIR,
     DEFAULT_TCP_PORT,
     DEFAULT_RFCOMM_CHANNEL,
 )
@@ -502,77 +500,6 @@ def encode_websocket_frame(text: str) -> bytes:
 
 # --- File and Activity Discovery ---
 
-def scan_custom_interactions() -> list[dict[str, Any]]:
-    """Discover saved custom-interaction directories beneath ``ASSETS_DIR``.
-
-    The first JSON file encountered in each matching directory supplies
-    ``interaction_title`` or ``title``. Invalid content is logged and the
-    directory name remains the fallback title.
-
-    Returns:
-        Dictionaries containing ``folder`` and ``title``. A missing assets
-        directory produces an empty list.
-
-    Raises:
-        OSError: If directory enumeration fails. Individual JSON read failures
-            are caught and printed.
-    """
-    assets_dir = str(ASSETS_DIR)
-    interactions = []
-    if os.path.isdir(assets_dir):
-        for entry in os.listdir(assets_dir):
-            entry_path = os.path.join(assets_dir, entry)
-            if os.path.isdir(entry_path) and entry.startswith("custom_interaction_"):
-                title = entry
-                for f in os.listdir(entry_path):
-                    if f.endswith(".json"):
-                        json_path = os.path.join(entry_path, f)
-                        try:
-                            with open(json_path, "r", encoding="utf-8") as jf:
-                                data = json.load(jf)
-                                title = data.get("interaction_title") or data.get("title") or entry
-                        except Exception as e:
-                            print(f"[scan_custom_interactions] Error reading {json_path}: {e}")
-                        break
-                interactions.append({"folder": entry, "title": title})
-    return interactions
-
-
-def scan_activity_plans() -> list[dict[str, Any]]:
-    """Discover saved activity-plan directories beneath ``ASSETS_DIR``.
-
-    The first JSON file encountered supplies ``activity_title`` or ``title``;
-    the directory name is used when neither is available or reading fails.
-
-    Returns:
-        Dictionaries containing ``folder`` and ``title``, or an empty list
-        when the assets directory does not exist.
-
-    Raises:
-        OSError: If directory enumeration fails. Individual JSON read failures
-            are caught and printed.
-    """
-    assets_dir = str(ASSETS_DIR)
-    plans = []
-    if os.path.isdir(assets_dir):
-        for entry in os.listdir(assets_dir):
-            entry_path = os.path.join(assets_dir, entry)
-            if os.path.isdir(entry_path) and entry.startswith("activity_plan_"):
-                title = entry
-                for f in os.listdir(entry_path):
-                    if f.endswith(".json"):
-                        json_path = os.path.join(entry_path, f)
-                        try:
-                            with open(json_path, "r", encoding="utf-8") as jf:
-                                data = json.load(jf)
-                                title = data.get("activity_title") or data.get("title") or entry
-                        except Exception as e:
-                            print(f"[scan_activity_plans] Error reading {json_path}: {e}")
-                        break
-                plans.append({"folder": entry, "title": title})
-    return plans
-
-
 def scan_files() -> tuple[
     dict[str, ScriptInfo], dict[str, ScriptInfo], dict[str, ScriptInfo]
 ]:
@@ -580,14 +507,14 @@ def scan_files() -> tuple[
 
     Activities are found recursively under ``src/gigi/activities``. Hidden,
     cache, and common-support directories are excluded, as are package
-    initializers, base classes, and test modules. Scripted activities retain
-    the historical ``ferris``, ``halloween``, and ``lego`` allowlist.
+    initializers, base classes, and test modules. ``scripted/`` holds only the
+    engine used by motor calibration, so nothing there is listed.
 
     Returns:
         ``(demos, scripts, zhennan)`` dictionaries keyed by normalized stems or
         historical aliases. Metadata contains ``filename``, ``stem``, absolute
-        ``path`` and ``dir``, and ``type``. ``zhennan`` is the retained legacy
-        name for the interaction-runner index. Aliases may share metadata
+        ``path`` and ``dir``, and ``type``. ``zhennan`` (the old
+        interaction-runner index) is kept for callers but is always empty. Aliases may share metadata
         dictionaries with their canonical entries.
 
     Notes:
@@ -596,7 +523,6 @@ def scan_files() -> tuple[
     """
     base_dir = str(PROJECT_ROOT)
     activities_dir = os.path.join(base_dir, "src", "gigi", "activities")
-    interaction_dir = os.path.join(base_dir, "src", "gigi", "interaction")
 
     demos = {}
     scripts = {}
@@ -613,7 +539,8 @@ def scan_files() -> tuple[
                 if f.endswith(".py") and f != "__init__.py" and f != "base.py" and not f.startswith("test_"):
                     stem = os.path.splitext(f)[0]
                     is_scripted = "scripted" in root
-                    if is_scripted and stem not in ["ferris", "halloween", "lego"]:
+                    if is_scripted:
+                        # scripted/ holds only the engine that motor calibration uses
                         continue
 
                     file_type = "script" if is_scripted else "demo"
@@ -627,35 +554,6 @@ def scan_files() -> tuple[
                     demos[stem.lower()] = info
                     if is_scripted:
                         scripts[stem.lower()] = info
-
-    # 2. Preserve older runner names while using the current implementation paths.
-    runner_path = os.path.join(interaction_dir, "runner.py")
-    if os.path.isfile(runner_path):
-        runner_info = {
-            "filename": "runner.py",
-            "stem": "runner",
-            "path": os.path.abspath(runner_path),
-            "dir": os.path.abspath(interaction_dir),
-            "type": "script",
-        }
-        zhennan["run_activity_teacherdemo"] = dict(
-            runner_info, filename="run_activity_teacherdemo.py", stem="run_activity_teacherdemo"
-        )
-        zhennan["runner"] = runner_info
-
-    custom_runner_path = os.path.join(interaction_dir, "custom_runner.py")
-    if os.path.isfile(custom_runner_path):
-        custom_info = {
-            "filename": "custom_runner.py",
-            "stem": "custom_runner",
-            "path": os.path.abspath(custom_runner_path),
-            "dir": os.path.abspath(interaction_dir),
-            "type": "script",
-        }
-        zhennan["run_custom_interaction"] = dict(
-            custom_info, filename="run_custom_interaction.py", stem="run_custom_interaction"
-        )
-        zhennan["custom_runner"] = custom_info
 
     # 3. Calibration lives outside the activity tree but is remotely executable.
     calib_path = os.path.join(base_dir, "src", "gigi", "verification", "hardware", "calibrate_motors.py")
@@ -673,17 +571,8 @@ def scan_files() -> tuple[
 
     # 4. Existing mobile clients may still request these historical names.
     aliases = {
-        "readingfluencydemo": "reading_fluency",
-        "readingfluency": "reading_fluency",
-        "reading_fluency_demo": "reading_fluency",
-        "mastermind_game": "mastermind",
-        "mathquest": "math_quest",
-        "storyquest": "story_game",
-        "make_friends_demo": "make_friends",
-        "makefriends": "make_friends",
         "alivemode": "alive_mode",
         "alive_mode_demo": "alive_mode",
-        "face_demo": "face_recognition_demo",
         "calibrate": "calibrate_motors",
         "calibrate_motors": "calibrate_motors",
         "motor_calibration": "calibrate_motors",
@@ -693,6 +582,29 @@ def scan_files() -> tuple[
             demos[alias] = demos[target]
 
     return demos, scripts, zhennan
+
+
+_lima_web_service: Any = None
+
+
+def _lima_web() -> Any:
+    """The robot-hosted LIMA web page (mentor/web_service.py), created on first use."""
+    global _lima_web_service
+    if _lima_web_service is None:
+        from gigi.mentor.web_service import LimaWebService
+
+        def start(flow_id: str) -> bool:
+            process_command_line(json.dumps({"command": "run", "name": f"mentor_checkin_{flow_id}"}))
+            return bool(execution_manager.get_status().get("running"))
+
+        _lima_web_service = LimaWebService(
+            start_checkin=start, is_busy=lambda: bool(execution_manager.get_status().get("running")))
+    return _lima_web_service
+
+
+def _robot_ip() -> str | None:
+    ip = get_wifi_status().get("ip")
+    return ip if ip and ip != "No IP" else None
 
 
 def _mentor_checkins() -> list[dict[str, str]]:
@@ -714,17 +626,16 @@ def find_script(target_name: str) -> tuple[ScriptInfo | None, CommandResponse | 
     """Resolve an executable name or saved-plan folder to launch metadata.
 
     Args:
-        target_name: Script stem, filename, alias, ``activity_plan_*`` folder,
-            or ``custom_interaction_*`` folder.
+        target_name: Script stem, filename, alias, or ``mentor_checkin_<id>``.
 
     Returns:
         ``(metadata, None)`` on success, otherwise ``(None, error_response)``.
-        Saved folders are dispatched through interaction runners with an
-        ``args`` list containing the requested folder. Lookup failures include
+        Check-ins are dispatched to ``mentor_checkin.py`` with the check-in id
+        in ``args``. Lookup failures include
         the available demo, script, and runner filenames.
 
     Example:
-        ``info, error = find_script("reading_fluency.py")`` resolves a normal
+        ``info, error = find_script("alive_mode.py")`` resolves a normal
         activity without importing it.
     """
     if (
@@ -740,27 +651,11 @@ def find_script(target_name: str) -> tuple[ScriptInfo | None, CommandResponse | 
 
     demos, scripts, zhennan = scan_files()
 
-    if target_name.startswith("activity_plan_"):
-        teacher_script_key = "run_activity_teacherdemo"
-        if teacher_script_key in zhennan:
-            info = dict(zhennan[teacher_script_key])
-            info["args"] = [target_name]
-            info["filename"] = f"{info['filename']} ({target_name})"
-            return info, None
-
     if target_name.startswith("mentor_checkin_"):
         # LIMA one-on-one check-ins: Assets/mentor/checkins/<id>.json run by activities/mentor/mentor_checkin.py
         if "mentor_checkin" in demos:
             info = dict(demos["mentor_checkin"])
             info["args"] = [target_name[len("mentor_checkin_"):]]
-            info["filename"] = f"{info['filename']} ({target_name})"
-            return info, None
-
-    if target_name.startswith("custom_interaction_"):
-        custom_script_key = "run_custom_interaction"
-        if custom_script_key in zhennan:
-            info = dict(zhennan[custom_script_key])
-            info["args"] = [target_name]
             info["filename"] = f"{info['filename']} ({target_name})"
             return info, None
 
@@ -1656,146 +1551,6 @@ def handle_completion_callback(name: str, ptype: str, return_code: int) -> None:
     })
 
 
-def save_plan_images(
-    plan: dict[str, Any],
-    plan_dir: str,
-    images_dict: dict[str, str | bytes] | None,
-) -> None:
-    """Persist Base64 images and update step metadata in place.
-
-    Args:
-        plan: Plan or interaction dictionary containing ``steps`` and optional
-            nested ``sub_steps``.
-        plan_dir: Existing or intended asset directory.
-        images_dict: Mapping from referenced image names to Base64 content;
-            ``None`` or an empty mapping means no supplied images.
-
-    Returns:
-        None. The supplied plan is mutated with local image paths and names.
-
-    Raises:
-        OSError: If the images directory cannot be created.
-        AttributeError: If plan/step structures do not provide dictionary
-            operations. Individual image decoding/writing errors are caught.
-
-    Notes:
-        Images are written under ``images/`` using the host platform's basename
-        interpretation. Substeps can reference images through ``image_filename``
-        or a ``[image:...]`` facial token. Inline ``data:`` URLs are replaced by
-        available local metadata; MIME type and image contents are not validated.
-    """
-    import re
-
-    images_dir = os.path.join(plan_dir, "images")
-    os.makedirs(images_dir, exist_ok=True)
-    if not images_dict:
-        images_dict = {}
-
-    for step in plan.get("steps", []):
-        img_filename = step.get("image_filename")
-        if img_filename and img_filename in images_dict:
-            filename = os.path.basename(img_filename)
-            local_path = os.path.join(images_dir, filename)
-            try:
-                img_data = base64.b64decode(images_dict[img_filename])
-                with open(local_path, "wb") as f:
-                    f.write(img_data)
-                step["image_path"] = f"images/{filename}"
-                step["image_filename"] = filename
-            except Exception as e:
-                print(f"[Daemon] Error saving step image: {e}")
-
-        if "image_url" in step and isinstance(step["image_url"], str) and step["image_url"].startswith("data:"):
-            step["image_url"] = step.get("image_path", step.get("image_filename", ""))
-
-        for sub_step in step.get("sub_steps", []):
-            facial = sub_step.get("facial", "")
-            img_sub = sub_step.get("image_filename")
-            if not img_sub and "[image:" in facial:
-                match = re.search(r"\[image:(.+?)\]", facial)
-                if match:
-                    img_sub = match.group(1)
-
-            if img_sub and img_sub in images_dict:
-                filename = os.path.basename(img_sub)
-                local_path = os.path.join(images_dir, filename)
-                try:
-                    img_data = base64.b64decode(images_dict[img_sub])
-                    with open(local_path, "wb") as f:
-                        f.write(img_data)
-                    sub_step["image_filename"] = filename
-                    sub_step["image_path"] = f"images/{filename}"
-                except Exception as e:
-                    print(f"[Daemon] Error saving sub-step image: {e}")
-
-            if "image_url" in sub_step and isinstance(sub_step["image_url"], str) and sub_step["image_url"].startswith("data:"):
-                sub_step["image_url"] = sub_step.get("image_path", sub_step.get("image_filename", ""))
-
-
-def pregenerate_activity_speech(plan_data: dict[str, Any], activity_folder: str) -> None:
-    """Warm the speech subsystem's audio objects for a saved activity.
-
-    Args:
-        plan_data: Plan dictionary with ``steps`` or legacy ``phases`` and text
-            on steps or their ``sub_steps``.
-        activity_folder: Activity asset-folder identifier passed to ``Speech``.
-
-    Returns:
-        None. Extraction, dependency, and synthesis failures are printed rather
-        than propagated.
-
-    Notes:
-        Bracketed expression tokens are removed before synthesis. Whitespace
-        is normalized and text is split after sentence-ending punctuation to
-        match sentence-oriented audio generation. This is a lightweight text
-        heuristic, not a linguistic sentence parser. The speech engine is
-        initialized only when nonempty text has been collected.
-    """
-    try:
-        print(f"[SpeechPregen] Extracting text to pregenerate for activity '{activity_folder}'...")
-        texts_to_generate = []
-        steps = plan_data.get("steps", plan_data.get("phases", []))
-        for step in steps:
-            sub_steps = step.get("sub_steps", [])
-            for sub in sub_steps:
-                if isinstance(sub, dict) and isinstance(sub.get("text"), str):
-                    txt = sub["text"].strip()
-                    if txt:
-                        texts_to_generate.append(txt)
-            if "text" in step and isinstance(step["text"], str):
-                txt = step["text"].strip()
-                if txt:
-                    texts_to_generate.append(txt)
-
-        if not texts_to_generate:
-            return
-
-        import re
-        from gigi.expression.speech import Speech
-
-        speech_engine = Speech(activity=activity_folder)
-        for txt in texts_to_generate:
-            try:
-                # Expression markup controls other subsystems and should not
-                # become spoken words in the pregenerated audio.
-                clean_txt = re.sub(r'\[.*?\]', '', txt).strip()
-                clean_txt = re.sub(r'\s+', ' ', clean_txt)
-                sentences = re.split(r'(?<=[.!?])\s+', clean_txt)
-                for sentence in sentences:
-                    sentence = sentence.strip()
-                    if sentence:
-                        speech_engine.update_audio_objects(text=sentence)
-            except Exception as gen_err:
-                print(f"[SpeechPregen] Error generating speech: {gen_err}")
-
-        del speech_engine
-        import gc
-        gc.collect()
-        print("[SpeechPregen] Speech pregeneration complete.")
-    except Exception as e:
-        print(f"[SpeechPregen] Failed to pregenerate speech: {e}")
-
-
 # --- Command Protocol Dispatch ---
 
 def process_command_line(line: str) -> None:
@@ -1852,7 +1607,8 @@ def process_command_line(line: str) -> None:
                 "identify", "wave",
                 "wifi_hotspot", "wifi-hotspot", "wifi_hotspot_stop", "wifi-hotspot-stop",
                 "bt_ssh", "bt-ssh", "bt_ssh_enable", "bt-ssh-enable",
-                "bt_ssh_disable", "bt-ssh-disable", "bt_ssh_status", "bt-ssh-status"
+                "bt_ssh_disable", "bt-ssh-disable", "bt_ssh_status", "bt-ssh-status",
+                "lima_web", "lima_web_stop", "lima_web_status"
             ]:
                 command = first_word
                 if len(parts) > 1:
@@ -1984,8 +1740,6 @@ def process_command_line(line: str) -> None:
 
     elif command == "list":
         demos, scripts, zhennan = scan_files()
-        plans = scan_activity_plans()
-        interactions = scan_custom_interactions()
         from gigi.hardware.calibration import is_motor_calibrated
         activities_dir = os.path.join(str(PROJECT_ROOT), "src", "gigi", "activities")
         categorized_activities = []
@@ -2010,8 +1764,6 @@ def process_command_line(line: str) -> None:
             "available_demos": sorted(list(set([info["filename"] for info in demos.values()]))),
             "available_scripts": sorted(list(set([info["filename"] for info in scripts.values()]))),
             "available_zhennan": sorted(list(set([info["filename"] for info in zhennan.values()]))),
-            "available_activity_plans": plans,
-            "available_custom_interactions": interactions,
             "available_mentor_checkins": _mentor_checkins(),
             "categorized_activities": categorized_activities,
             "calibrated": is_motor_calibrated(),
@@ -2111,6 +1863,17 @@ def process_command_line(line: str) -> None:
             )
             send_to_active_client(enable_bt_ssh() if enable_flag else disable_bt_ssh())
 
+    elif command in ["lima_web", "lima_web_stop", "lima_web_status"]:
+        # LIMA web page for phones (student typing, mentor/staff login); off after every boot.
+        service = _lima_web()
+        off = command == "lima_web_stop" or (isinstance(msg, dict) and msg.get("enabled") is False)
+        if command == "lima_web_status":
+            send_to_active_client(service.status(_robot_ip()))
+        elif off:
+            send_to_active_client(service.stop())
+        else:
+            send_to_active_client(service.start(_robot_ip()))
+
     elif command in ["bt_shell", "bt-shell", "bt_shell_exec", "bt-shell-exec"]:
         shell_cmd = ""
         if isinstance(msg, dict):
@@ -2182,103 +1945,6 @@ def process_command_line(line: str) -> None:
             "message": "Gigi is waving to identify itself!" if success else str(res),
             "bt_name": get_robot_bt_name(),
         })
-
-    elif command == "save_plan":
-        if not target_name:
-            send_to_active_client({
-                "status": "error",
-                "message": "Missing plan folder name.",
-            })
-            return
-
-        plan_data = msg.get("plan") if isinstance(msg, dict) else None
-        images_dict = msg.get("images") if isinstance(msg, dict) else None
-
-        if not plan_data:
-            send_to_active_client({
-                "status": "error",
-                "message": "Missing plan content.",
-            })
-            return
-
-        try:
-            folder_name = os.path.basename(target_name)
-            if not folder_name.startswith("activity_plan_"):
-                folder_name = "activity_plan_" + folder_name
-
-            plan_dir = os.path.join(str(ASSETS_DIR), folder_name)
-            os.makedirs(plan_dir, exist_ok=True)
-            plan_file = os.path.join(plan_dir, "activity_plan.json")
-
-            try:
-                save_plan_images(plan_data, plan_dir, images_dict)
-            except Exception as save_err:
-                print(f"[Daemon] Image save warning: {save_err}")
-
-            with open(plan_file, "w", encoding="utf-8") as f:
-                json.dump(plan_data, f, indent=2)
-
-            # Persistence acknowledgement does not wait for audio generation.
-            threading.Thread(
-                target=pregenerate_activity_speech,
-                args=(plan_data, folder_name),
-                daemon=True,
-            ).start()
-
-            send_to_active_client({
-                "status": "success",
-                "message": f"Successfully saved activity plan to '{folder_name}'",
-                "folder": folder_name,
-            })
-        except Exception as e:
-            send_to_active_client({
-                "status": "error",
-                "message": f"Failed to save plan: {str(e)}",
-            })
-
-    elif command == "save_custom_interaction":
-        if not target_name:
-            send_to_active_client({
-                "status": "error",
-                "message": "Missing interaction folder name.",
-            })
-            return
-
-        interaction_data = msg.get("interaction") if isinstance(msg, dict) else None
-        images_dict = msg.get("images") if isinstance(msg, dict) else None
-
-        if not interaction_data:
-            send_to_active_client({
-                "status": "error",
-                "message": "Missing interaction content.",
-            })
-            return
-
-        try:
-            folder_name = os.path.basename(target_name)
-            if not folder_name.startswith("custom_interaction_"):
-                folder_name = "custom_interaction_" + folder_name
-
-            interaction_dir = os.path.join(str(ASSETS_DIR), folder_name)
-            os.makedirs(interaction_dir, exist_ok=True)
-            interaction_file = os.path.join(interaction_dir, "custom_interaction.json")
-
-            if images_dict:
-                save_plan_images(interaction_data, interaction_dir, images_dict)
-
-            with open(interaction_file, "w", encoding="utf-8") as f:
-                json.dump(interaction_data, f, indent=2)
-
-            send_to_active_client({
-                "status": "success",
-                "message": f"Successfully saved custom interaction to '{folder_name}'",
-                "folder": folder_name,
-            })
-        except Exception as e:
-            send_to_active_client({
-                "status": "error",
-                "message": f"Failed to save custom interaction: {str(e)}",
-            })
 
     elif command in ["calib_get", "calib-get"]:
         from gigi.hardware.calibration import (

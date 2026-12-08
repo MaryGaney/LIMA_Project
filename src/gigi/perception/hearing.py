@@ -554,7 +554,6 @@ elif HEARING_OPTION == "vosk":
 
     language_models = {
         "en": os.path.join(str(RESOURCES_DIR), "vosk-model-small-en-us-0.15"),
-        "es": os.path.join(str(RESOURCES_DIR), "vosk-model-small-es-0.42"),
     }
 
 

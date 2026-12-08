@@ -2,7 +2,7 @@
 """
 Download Piper voice models into Resources/piper/ (run on a workstation or the robot).
 
-    python tools/download_voices.py                 # default LIMA voice (en_US-sam-medium)
+    python tools/download_voices.py                 # default LIMA voice (en_US-amy-medium)
     python tools/download_voices.py en_US-libritts_r-medium
 
 Requires the optional voice dependency: pip install -e ".[voice]"

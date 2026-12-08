@@ -5,8 +5,6 @@ from __future__ import annotations
 import os
 import time
 
-from gigi.core.voice_settings import load_voice_settings, save_voice_settings
-
 
 class NullInteractionLogger:
     """
@@ -28,7 +26,6 @@ class GigiRobotIO:
     def __init__(self, robot):
         self.robot = robot
         robot.logger = NullInteractionLogger()
-        self._original_rate = load_voice_settings()["rate"]
 
     def say(self, text: str, muted: bool = False) -> None:
         if muted:
@@ -54,13 +51,8 @@ class GigiRobotIO:
         texts = self.robot.hearing.texts
         return texts[-1] if texts else ""
 
-    def set_rate(self, rate: float) -> None:
-        if abs(load_voice_settings()["rate"] - rate) > 0.009:
-            save_voice_settings({"rate": rate})
-
     def restore(self) -> None:
-        """Put the robot's default speaking rate back and remove cached audio of this session."""
-        save_voice_settings({"rate": self._original_rate})
+        """Remove cached audio of this session (voice settings are developer-only and never changed here)."""
         speech = getattr(self.robot, "speech", None)
         records = getattr(speech, "recorded_audio", None)
         key = getattr(speech, "cache_key", None)

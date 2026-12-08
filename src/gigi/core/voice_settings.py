@@ -1,10 +1,11 @@
 """
 Robot voice settings: engine, voice model, speaking rate, and pitch.
 
-Settings live in ``data/settings/voice.json`` on each robot (git-ignored) and are
-re-read before every new utterance, so changes made from the LIMA web app take
-effect on the robot's next sentence. Environment variables override the file:
-``GIGI_TTS_ENGINE``, ``GIGI_TTS_VOICE``, ``GIGI_TTS_RATE``.
+The voice is a developer setting: students and staff cannot change it from the
+LIMA web app. Developers change the defaults below (for every robot), or one robot's
+``data/settings/voice.json`` (git-ignored), which is re-read before every new
+utterance. Environment variables override the file: ``GIGI_TTS_ENGINE``,
+``GIGI_TTS_VOICE``, ``GIGI_TTS_RATE``. Compare voices with tools/voice_audition.py.
 
 Engines:
     auto   Piper if it is installed and the voice model is present, else the legacy engine
@@ -26,18 +27,23 @@ from gigi.core.config import DATA_DIR, RESOURCES_DIR
 SETTINGS_PATH = Path(os.environ.get("GIGI_VOICE_SETTINGS", str(DATA_DIR / "settings" / "voice.json")))
 PIPER_DIR = RESOURCES_DIR / "piper"
 
-# en_US-sam-medium is trained on the open "Sam" non-binary voice dataset
-# (Accenture Labs / CereProc), Apache-2.0. See docs/VOICE.md.
-DEFAULT_VOICE = "en_US-sam-medium"
+# Chosen by the team (2026-12-07) from tools/voice_audition.py: a natural, slightly higher
+# (about 199 Hz), semi-feminine but gender-neutral voice. Its dataset license is listed only
+# as "see https://github.com/MycroftAI/mimic3-voices"; check it before redistributing.
+# The earlier default, en_US-sam-medium (open non-binary "Sam" dataset, Apache-2.0), still works.
+DEFAULT_VOICE = "en_US-amy-medium"
 ENGINES = ("auto", "piper", "nix", "silero")
 RATE_MIN, RATE_MAX = 0.6, 1.6
 PITCH_MIN, PITCH_MAX = -4.0, 4.0
+
+# A little faster than the model's own pace sounds more natural and conversational.
+DEFAULT_RATE = 1.1
 
 DEFAULTS: dict[str, Any] = {
     "engine": "auto",
     "voice": DEFAULT_VOICE,
     "speaker_id": None,
-    "rate": 1.0,
+    "rate": DEFAULT_RATE,
     "pitch_semitones": 0.0,
 }
 
@@ -61,7 +67,7 @@ def validate(settings: dict[str, Any]) -> dict[str, Any]:
     out["voice"] = voice if all(c.isalnum() or c in "_-" for c in voice) else DEFAULT_VOICE
     spk = settings.get("speaker_id")
     out["speaker_id"] = int(spk) if isinstance(spk, (int, float, str)) and str(spk).strip().isdigit() else None
-    out["rate"] = _clamp(settings.get("rate", 1.0), RATE_MIN, RATE_MAX, 1.0)
+    out["rate"] = _clamp(settings.get("rate", DEFAULT_RATE), RATE_MIN, RATE_MAX, DEFAULT_RATE)
     out["pitch_semitones"] = _clamp(settings.get("pitch_semitones", 0.0), PITCH_MIN, PITCH_MAX, 0.0)
     return out
 

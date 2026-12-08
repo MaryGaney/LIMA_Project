@@ -266,6 +266,13 @@ class MentorStore:
                  float(rate), status, time.time()))
             return self._session(db.execute("SELECT * FROM sessions WHERE id = ?", (cur.lastrowid,)).fetchone())
 
+    def next_pending_session(self, max_age: float = 180.0) -> dict[str, Any] | None:
+        """The oldest web-started session still waiting for the robot (used by the daemon's watcher)."""
+        with self.connect() as db:
+            return self._session(db.execute(
+                "SELECT * FROM sessions WHERE status = 'pending' AND created > ? ORDER BY created LIMIT 1",
+                (time.time() - max_age,)).fetchone())
+
     def claim_pending_session(self, flow: str, max_age: float = 180.0) -> dict[str, Any] | None:
         """Called by the robot: take the newest web-started session for this check-in."""
         with self.connect() as db:

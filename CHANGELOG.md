@@ -4,6 +4,72 @@ Record every change under **Unreleased**: what changed, why, files touched, how 
 
 ## Unreleased
 
+### Removed: Gigi features LIMA does not use (2026-12-07)
+
+**Why:** the team asked to clean the repo of everything LIMA does not use. The children's activity assets were already deleted, so most of this code could no longer run.
+
+**What (tracked files):**
+- Activities: Dance, Mastermind, Math Quest, Reading Fluency, social demos (intro, make friends, receptionist, face recognition), Story Game, Werewolf, and the Ferris/Lego/Halloween scripted lessons (`script_assets.py`). Kept: `mentor/`, `alive_mode/` (idle mode), `common/`, `base.py`, and `scripted/engine.py` + `script_graph.py` (used by motor calibration).
+- Interaction: lesson planner, strategy catalog, interaction manager, robot interface, the `activity_plan_*` / `custom_interaction_*` runners, and the Flask planner (`gigi web`). Kept: `llm/` and `safety_filter.py` (used by verification and the virtual sandbox).
+- Daemon: `save_plan` and `save_custom_interaction` commands, plan/interaction discovery and routing, their LIST fields (`available_activity_plans`, `available_custom_interactions`), and aliases for removed activities. `scan_files()` still returns three dictionaries; the runner index is now always empty. `Setup/bt_listener.py` (run by `gigi-bluetooth.service`) no longer imports the removed functions.
+- CLI: `gigi web` and the Werewolf options of `gigi run` (`gigi run <activity>` still runs any remaining activity).
+- Assets and models: `Assets/Demo/speech` (old cached speech), scream and laugh sounds, and the Spanish Vosk model (`Resources/vosk-model-small-es-0.42`, also dropped from `hearing.py`).
+- Docs and tooling: the interactive tutorial (`docs/tutorial/`) and upstream's `.agents/` skills. README, CLAUDE.md, `docs/VIRTUAL_ROBOT.md`, `.gitignore`, and CI updated.
+- Tests: removed `test_activity_logic.py`, `test_reading_fluency.py`, `test_dance_activity.py`, and the strategy, planner-web, and scripted-lesson tests; `test_bluetooth_compatibility.py` and `test_virtual_robot.py` now check LIMA targets (`mentor_checkin_*`, `alive_mode`, calibration).
+
+**Local only (git-ignored, on the development laptop):** deleted the stale `venv/` (Python 3.12 copy; `.venv/` is the one in use), `.ruff_cache/`, the voice audition samples, the face preview, the unused Piper voices (all but Amy), and speech-cache folders for old voices.
+
+**Validation:** unit: 115 tests pass (the drop from 145 is the removed tests). `Setup/bt_listener.py` imports and discovers `alive_mode`, `mentor_checkin`, and `calibrate_motors`; the calibration wizard imports; `bt_fleet_updater.py` builds its manifest (158 files); `gigi --help` and `gigi run` work. Not run on the robot.
+
+**Known gaps:**
+- `bt_fleet_updater.py` does not delete files on the robot, so gigi-198 keeps the old activity files and still lists them until they are removed there.
+- The Gigi app's Activities, Planner, and Interaction Designer tabs now find nothing to run or save on an updated robot.
+- Future merges from upstream Gigi will show modify/delete conflicts for these files; resolve them by keeping the deletion.
+- Pre-existing, not changed: `core/robot.py` uses `math` without importing it (line 1437), and `verification/cli.py` uses `Callable` without importing it.
+
+### Added: install the voice and pedal packages over Bluetooth; Amy is the default voice (2026-12-07)
+
+**Why:** pip on gigi-198 could not reach PyPI ("from versions: none"), so Piper and `evdev` were never installed. The team picked `en_US-amy-medium` (199 Hz, 1.1x) as the voice.
+
+**What:**
+- New `tools/lima_bt_packages.py`: downloads Piper and its dependencies as Linux aarch64 / Python 3.10 wheels, the `evdev` 1.9 source (2.x needs Python 3.11; no aarch64 wheel exists), setuptools, and the voice into `data/lima_packages/` (git-ignored). Over the fleet updater's Bluetooth SSH bridge (`bt_fleet_updater.py` functions, unchanged) it probes the robot, sends only missing files in resumable chunks with SHA-256 checks, runs `pip install --no-index --find-links` in the robot's venv, and writes the team's voice settings to `data/settings/voice.json`. No service restart.
+- `core/voice_settings.py`: `DEFAULT_VOICE = "en_US-amy-medium"`. `tools/sync_to_robot.py` and `tools/download_voices.py` now fetch Amy.
+- Docs: `docs/LIMA_MENTOR.md` (voice, Bluetooth package install), `CLAUDE.md`.
+- Tests: `tests/test_lima_bt_packages.py` runs the robot-side scripts locally (resumed upload, damaged upload rejected, probe, only-missing plan, gcc warning, voice match); voice default tests updated.
+
+**Validation:** unit only. The bundle downloads on Windows (70 MB of wheels plus the 63 MB voice). Not yet run against gigi-198: Bluetooth throughput, the robot's pip version, and whether the robot has `gcc` and Python headers to build `evdev`.
+
+**Known gaps:** Amy's dataset license is only given as "see mimic3-voices" on its model card; confirm before redistributing. If the robot has no `gcc`, the foot pedal stays unsupported until it can `apt install gcc python3-dev` (needs internet).
+
+### Added: conversational replies, Gigi app LIMA tab, pronunciations; voice is developer-only (2026-12-07)
+
+**Why:** team requests after the first robot tests: LIMA should react like a peer to what students share, students should start LIMA from the Gigi app and choose talking or typing on a phone, names and "makerspace" were mispronounced, and students should not be able to change the voice.
+
+**What:**
+- Conversational replies (`src/gigi/mentor/reactions.py`, `checkin.py`, `mentor_checkin.py`): after ask steps marked `"react": true` (classes, major, hobbies, events, breaks: 15 steps across `first_meeting`, `monthly_checkin`, `belonging`), an on-robot Ollama model (`llm_replies` in `mentor_config.json`, `qwen2.5:1.5b`) adds one comment and one follow-up question; the follow-up answer is saved as `<save_as>_followup`. Only the `ollama` provider is allowed (student words stay on the robot). Skipped after any safety triage; replies are trimmed to two sentences and dropped if blocked or triaged; any failure falls back to the scripted acknowledgement. No RAG yet.
+- Pronunciation (`checkin.py`, `mentor_config.json`): `pronunciations` ("makerspace" is said "make her space") and a `peer_mentors` roster of the 15 Peer Mentors, with spoken spellings for Bhumika, Lison, and Sammi. Only speech changes; transcripts keep the real spelling.
+- Name question is now "What is your name?" (robot and web page). Students can set or update pronouns on the web page's start form.
+- Voice is developer-only: removed the web app's **Robot voice** page (`voice.html`, `/voice`), the students' speed slider, `set_rate` in `robot_io.py`, and the saved speech-rate preference. Default speed is now 1.1x (`core/voice_settings.py`). `tools/voice_audition.py` gained `--rate`, `--band`, `--voices`, and a "makerspace"/names test line, to choose a higher, natural, gender-neutral default (not chosen yet; still Sam).
+- Student profile page: classes, major, hobbies, looking forward, and events they enjoy are large full-width text boxes; sentences are kept as written.
+- Robot LIMA web page from the Gigi app (`src/gigi/mentor/web_service.py`, `core/daemon.py`, `mentor/launcher.py`, `store.next_pending_session`): daemon commands `lima_web`, `lima_web_stop`, `lima_web_status` start `gigi lima` on port 5080 and report student and staff URLs. A watcher starts check-ins begun on phones through the daemon's normal `run`, since the web app cannot connect while the app holds the daemon's single connection.
+- `gigi-app` (separate repository): new **LIMA** tab (`src/components/Lima/LimaView.tsx`, `App.tsx`): "I want to talk with LIMA", check-in picker, **Talk out loud** (`RUN mentor_checkin_<id>`), **Type on my phone** (`lima_web` plus QR codes), stop, web page on/off, a missing-admin warning, and a manual robot address for phones without Bluetooth. Layout switches between phone and desktop widths.
+- Docs: `docs/LIMA_MENTOR.md`, `CLAUDE.md`.
+
+**Validation:** unit: 139 tests pass (new: replies, follow-ups, triage skip, reply cleaning, provider restriction, name prompt, pronunciation, web service start/stop/watcher, launcher hand-off, pronouns, `/voice` gone). `gigi-app`: TypeScript reports no new errors (40 before and after, all pre-existing), ESLint shows no errors in the new view, and `vite build` succeeds (with a placeholder `config.local.ts`, removed afterwards). Not tested: anything on the robot (Ollama speed on the Orange Pi, the web page over Wi-Fi, QR scanning, the app tab against a real daemon), and the reply quality of the model.
+
+**Known gaps:** the default voice is not chosen; Ollama and the model are not installed on the robot; a spoken "I want to talk with LIMA" wake phrase is not implemented (the app button stands in for it); the web page is plain HTTP with local passwords and trusts the typed name (including pronoun updates).
+
+### Changed: robot updates use the professor's Bluetooth fleet updater (2026-12-07)
+
+**Why:** `sync_to_robot.py` copied `Setup/` from a Windows checkout with CRLF line endings. Bash cannot run `Setup/start_bluetooth_hub.sh` with CRLF, so `gigi-bluetooth.service` failed and gigi-198 dropped off Bluetooth (fixed on the robot with a keyboard and `sed`). Upstream's `tools/bt_fleet_updater.py` already converts line endings, verifies files by hash, and is tested, so LIMA should use it rather than its own copier.
+
+**What:**
+- New `tools/lima_bt_update.py`: runs `bt_fleet_updater.py` unchanged, adding `Assets/mentor/**`, `Assets/face/lima_face.*.png`, and `tools/download_voices.py` to its file list.
+- `tools/sync_to_robot.py` now only installs Piper, the Sam voice, and `evdev` (they need internet on the robot) and reports whether the pedal is plugged in. It copies no files and never restarts `gigi-bluetooth.service`. It checks the login and the robot's internet first, and resolves `~/.ssh/config` hosts (PuTTY is only tried for plain addresses).
+- `docs/LIMA_MENTOR.md`: new update procedure and the keyboard recovery steps.
+
+**Validation:** physical: `python tools/lima_bt_update.py --name gigi-198 --once` updated and verified 108/184 files on gigi-198 over Bluetooth, with calibration preserved and no reboot. Not yet checked on the robot: the check-in itself, the face, and the new `sync_to_robot.py` (needs the robot online).
+
 ### Fixed: LIMA changes re-applied on top of upstream's Bluetooth update (2026-12-06)
 
 **Why:** merging upstream's Bluetooth SSH and fleet-updater changes (85b4868, f542f1e) into `main` resolved every conflict in favor of upstream. That dropped LIMA code from 20 shared files and left `main` unable to start: `config.py` used `VIRTUAL_ROBOT` without defining it, and the daemon's LIST reply called a missing `_mentor_checkins()`.
@@ -22,7 +88,7 @@ Record every change under **Unreleased**: what changed, why, files touched, how 
 
 **Validation:** unit (127 tests pass on Windows, Python 3.12); Ruff F/E9/B on the changed files has no new findings and 9 fewer than the merged `main`; the daemon lists the five LIMA check-ins. Not tested on the Orange Pi, with the pedal, or over Bluetooth.
 
-**Known gaps:** upstream's `tools/bt_fleet_updater.py` / `update_gigis_bt.bat` push upstream's file set and do not copy `Assets/mentor`; use `tools/sync_to_robot.py` for LIMA. CI still runs only the named test modules (not upstream's new `test_dance_activity.py` or `test_reading_fluency.py`).
+**Known gaps:** upstream's `tools/bt_fleet_updater.py` / `update_gigis_bt.bat` push upstream's file set and do not copy `Assets/mentor`; use `tools/lima_bt_update.py` for LIMA (see the 2026-12-07 entry). CI still runs only the named test modules (not upstream's new `test_dance_activity.py` or `test_reading_fluency.py`).
 
 ### Changed: monthly one-on-ones, Peer Mentor resources and FAQ, major requirements reference (2026-12-02)
 
