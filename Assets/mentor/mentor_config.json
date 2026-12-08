@@ -5,7 +5,7 @@
   "disclosure": [
     "Before we start, a few things you should know.",
     "I'm a robot, not a counselor. I keep a written transcript of this conversation so your Peer Mentor or LLC staff can read it.",
-    "After they review it, the transcript is deleted from me. I only keep a few things you choose to tell me, like your classes and hobbies, so I can remember you next time.",
+    "After they review it, the transcript is deleted from me. I only keep a few things you choose to tell me, like your classes and hobbies, so I can remember you next time we meet.",
     "If you tell me something that makes me worried about your safety, I will let LLC staff know right away.",
     "You can say or type skip to pass on a question, or stop to end at any time."
   ],
@@ -124,7 +124,7 @@
       "name": "Buses",
       "source": "pm_training_26_27",
       "keywords": ["buses", "bus stop", "the bus", "bus route", "transit", "transportation", "get around"],
-      "text": "IU Campus Bus and Bloomington Transit both run buses around campus and town."
+      "text": "IU Campus Bus and Bloomington Transit both run buses around campus and town. Campus buses are free, and the IU Mobile app shows live bus locations so you can see which route gets you where you're going."
     },
     "greek_life": {
       "name": "Greek life",
@@ -160,7 +160,7 @@
       "name": "LLC community and events",
       "source": "pm_training_26_27",
       "keywords": ["friend", "lonely", "alone", "club", "event", "meet", "people", "fit in", "belong", "involved", "involvement"],
-      "text": "IU has over seven hundred clubs and hundreds of events each year, and the LLC hosts events where you can meet people. Your Peer Mentor knows about clubs and smaller, quieter get-togethers too."
+      "text": "IU has over seven hundred clubs and hundreds of events each year, and the LLC hosts events where you can meet people. Your Peer Mentor knows about clubs and smaller get-togethers too."
     },
     "tutoring": {
       "name": "Tutoring and academic support",
