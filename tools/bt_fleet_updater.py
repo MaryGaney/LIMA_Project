@@ -228,6 +228,11 @@ def build_local_master_manifest(repo_root: Path = REPO_ROOT) -> tuple[dict[str, 
         for png_path in sorted(fuzzy_dir.rglob("*.png")):
             rel_posix = png_path.relative_to(repo_root).as_posix()
             add_repo_file(rel_posix, mode=0o644)
+    # LIMA face frames (all moods) and the listening badge; the robot slices them at startup.
+    face_dir = repo_root / "Assets" / "face"
+    for png_path in sorted(face_dir.glob("lima_face.*.png")) + [face_dir / "listening_ear.png"]:
+        if png_path.is_file():
+            add_repo_file(png_path.relative_to(repo_root).as_posix(), mode=0o644)
 
     assets_dir = repo_root / "Assets"
     if assets_dir.is_dir():

@@ -44,8 +44,8 @@ REMOTE_BASE = "/home/orangepi/Code/gigi"
 REMOTE_WHEELS = "/home/orangepi/lima_packages/wheels"
 
 DEFAULT_VOICE = "en_US-amy-medium"
-# The voice the team picked (2026-12-07): Amy, 199 Hz, 1.1x speed, no pitch shift.
-VOICE_SETTINGS = {"engine": "piper", "voice": DEFAULT_VOICE, "speaker_id": None, "rate": 1.1, "pitch_semitones": 0.0}
+# The voice the team picked: Amy (199 Hz), 1.3x speed (raised from 1.1 to 1.2, then 1.3, on 2026-12-09), no pitch shift.
+VOICE_SETTINGS = {"engine": "piper", "voice": DEFAULT_VOICE, "speaker_id": None, "rate": 1.3, "pitch_semitones": 0.0}
 
 PIPER_REQ = "piper-tts>=1.3"
 EVDEV_REQ = "evdev>=1.6,<2"  # evdev 2.x needs Python 3.11; the robot runs 3.10

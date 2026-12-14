@@ -4,6 +4,86 @@ Record every change under **Unreleased**: what changed, why, files touched, how 
 
 ## Unreleased
 
+### Changed: 1.3x voice, real spelling in captions, natural profile mentions, returning students (2026-12-09)
+
+**Why:** a virtual monthly check-in still sounded off. The console showed "hobbeez" instead of "hobbies". The greeting said "Last time you told me you enjoy stuff". The script pasted whole saved sentences into questions ("Last time you mentioned I'm in intro to computers, programming, c201? ...", "Have you had any time for I like to crochet, ...?"). Returning students also heard "It's nice to meet you" in the first-meeting check-in.
+
+**What:**
+- Speed: default rate 1.3x (`core/voice_settings.py`, `tools/lima_bt_packages.py`, docs).
+- Pronunciation is applied inside the speech engine just before synthesis (`expression/speech.py` `Speech.pronounce`, set by `GigiRobotIO.set_pronouncer` in `mentor/robot_io.py`). Captions, the virtual console, and transcripts show "hobbies"; only the audio uses "hobbeez". The recordings index keeps the real text. IOs without the hook (tests) still get respelled text.
+- Profile mentions (`mentor/checkin.py` `mention()`, `mentor/reactions.py` `Reactor.mention`): `{profile.<field>}` becomes a short phrase ("intro to programming and calculus"). The on-robot model writes it (noun phrase, at most 12 words, checked by the same filters). Without the model, only short notes are used. Filler ("stuff") and fragments starting with "but", "also", and so on are dropped. With nothing usable, `if_profile` steps skip and the generic question runs. The greeting uses the same phrases.
+- Returning students: new step condition `if_returning` (true/false), applied to any step type. `first_meeting` says "It's nice to meet you" only to new students. Returning students hear "I'd love to hear what's new with you". A returning student with no saved notes is welcomed back instead of "thanks for stopping by". `monthly_checkin` now says "Last time you told me you're taking …".
+- Files: `src/gigi/expression/speech.py`, `src/gigi/mentor/{checkin,reactions,robot_io}.py`, `src/gigi/core/voice_settings.py`, `Assets/mentor/checkins/{first_meeting,monthly_checkin}.json`, `tools/lima_bt_packages.py`, `docs/LIMA_MENTOR.md`, `CLAUDE.md`, `tests/test_lima_mentor.py`.
+
+**Validation:** unit tests (152 total). New tests cover:
+- filler notes, returning and new students, and long notes skipping the profile question
+- the model's short mention and its output checks
+- the robot path keeping "hobbies" in the caption and transcript while the speech hook respells it
+
+Not run in the virtual console or on the robot. The model's phrase quality is untested on the Orange Pi.
+
+**Known gaps:**
+- Profiles saved earlier are still stored as split sentence fragments. Staff can edit them on review.
+- Mouth movements follow the real spelling, not the respelled audio.
+
+### Changed: faster voice, "hobbies" pronunciation, natural welcome-back, web page on at boot, QR codes (2026-12-09)
+
+**Why:** team feedback from testing: LIMA talked too slowly, said "hobbies" like "hobbis", and its welcome-back line pasted whole saved sentences ("Last time you told me you enjoy I like to crochet, I'm not sure where..."). Staff also need the web page and a QR code to work as soon as the robot is on, on IU Guest.
+
+**What:**
+- Speed: default rate 1.2x (`core/voice_settings.py`; `tools/lima_bt_packages.py` writes 1.2 to the robot).
+- Pronunciation (`mentor_config.json`): "hobbies" -> "hobbeez", "movies" -> "moveez", "buddies" -> "buddeez" (checked against Piper's phonemes; other common "-ies" words were already right).
+- Welcome-back (`mentor/checkin.py`, `mentor/reactions.py`): the on-robot model rephrases the student's reviewed hobbies and classes into one or two sentences (`Reactor.welcome_back`; no questions, same filters as replies, name added if missing). The scripted fallback only repeats short notes (up to 6 words, not a sentence about oneself) and otherwise says "Welcome back, <name>! It's good to see you again."
+- Web page at boot (`core/daemon.py` `_lima_web_on_boot`, `mentor_config.json` `web_page.start_on_boot: true`, override `LIMA_WEB_ON_BOOT=0`). The Bluetooth service already started at boot.
+- QR codes: new `tools/lima_qr.py` writes student and staff codes (PNG/SVG) and a printable sheet to `data/lima_qr/` for a given address, or for the robot's hotspot (fixed 10.42.0.1) with a "join Wi-Fi" code. `segno` added to the `dev` extra.
+- Docs: `docs/LIMA_USER_GUIDE.md` (start-of-day steps, IU Guest testing, hotspot option), `docs/LIMA_MENTOR.md`, `CLAUDE.md`.
+
+**Validation:** unit (144 tests; new: welcome-back with and without the model, model output checks, pronunciation, default speed, web page at boot on/off, QR URLs, Wi-Fi payload, files). Phonemes checked with Piper on Windows. Not run on the robot; the model's welcome wording and IU Guest reachability are untested.
+
+**Known gaps:** IU Guest probably isolates devices and students' phones use eduroam, so phones may not reach the robot; this needs testing or the hotspot. On a shared network the robot's address can change, so printed codes may need reprinting. The web page now listens on the network from boot (plain HTTP, local passwords).
+
+### Added: user guide for students, Peer Mentors, and LLC staff (2026-12-07)
+
+**Why:** students, mentors, and staff need written instructions (and poster text) for connecting to LIMA and using it.
+
+**What:** new `docs/LIMA_USER_GUIDE.md`: poster text, student, Peer Mentor, and staff sections (daily start-up, connecting, reviewing, flags, troubleshooting), and tech-team notes. Placeholders in brackets (location, hours, app address, Wi-Fi, contacts, crisis protocol) need filling in.
+
+**Validation:** button and page names checked against the web app and Gigi app templates. Not reviewed by LLC staff.
+
+**Known gaps:** the robot's spoken disclosure (`mentor_config.json`) says it "will let LLC staff know right away", but no one is notified automatically; the guide says staff see flags only when they log in. The disclosure wording needs a team/LLC decision.
+
+### Fixed: check-ins crashed when the saved voice could not load (2026-12-07)
+
+**Why:** on the development laptop, `data/settings/voice.json` (left over from the removed voice page) asked for the Silero engine, which needs PyTorch, and the LibriTTS voice, which had been deleted. Speech started with no engine and the check-in crashed on its first sentence (`'NoneType' object has no attribute 'apply_tts'`).
+
+**What:**
+- `core/voice_settings.py`: new `effective_voice()` uses the default voice (Amy) when the saved voice is not installed; `resolve_engine()` falls back to Piper (or Nix) when Silero is requested but PyTorch is missing.
+- `expression/speech.py`: passes whether PyTorch is installed and loads the effective voice.
+- `virtual/speech.py`: if real speech starts without an engine, the virtual robot uses captions instead of crashing.
+- `tests/test_virtual_robot.py`: the caption-timing test no longer assumes speed 1.0.
+- Laptop only: `data/settings/voice.json` set to the team's voice (Amy, 1.1x).
+
+**Validation:** unit (116 tests, including a new fallback test), plus real Piper synthesis on Windows with the stale settings file: it loaded Amy and produced audio. Not run on the robot.
+
+### Added: expressive LIMA face (moods, natural blinks, listening badge) (2026-12-07, by Chelsey; applied from the `chelsey-face` branch)
+
+**Why:** students should feel LIMA is listening and reacting, without awkward pauses or a stiff, robotic face. The face should match the conversation (warm for good news, sympathetic for struggles, calm for serious topics) and look lighter and more uplifting. The listening status indicator promised in our ethical statement also needed to actually show.
+
+**What:**
+- **New look:** `tools/generate_lima_face.py` v4. The default "mascot" style has glowing aqua eyes, eyebrows and a mouth on a deep navy screen. The eyebrows carry the emotion, thought dots appear while thinking, and open mouths are rounded. The older shapes remain as the "classic" style in four color themes (`--theme sunrise|sky|lavender|plum`); `--compare` shows them all. There are 31 frames (was 15).
+- **Moods:** `listen`, `think`, `happy`, `empathy` and `calm`, each with its own eyes, mouth and blink (frames 16-31). They're registered in `face_definitions.py` (`moods`). `Face.set_mood()` makes a mood the resting face. Parts an animation doesn't use, and the closed mouth between words, follow the mood.
+- **Choosing a mood:** new `mentor/emotion.py` uses transparent keyword rules built on the safety triage. Distress means calm for the rest of the session, struggling means empathy, good news means happy. `checkin.py` shows `listen` while waiting, `think` right after an answer, and the line's mood when speech starts.
+- **Natural motion:** `Face.speaking_eyes()` and `run_character(face_data={"natural_blinks": True})` blink every few seconds while talking, over exactly the speech length. `GigiRobotIO.idle()` blinks while waiting for typing or the pedal. Listening blinks in `robot.py` use the mood's eyes. Muted (text-only) mode shows the line's mood instead of always smiling.
+- **Listening badge:** `Assets/face/listening_ear.png` is now a transparent microphone badge. The old one was an RGB image with a checkerboard painted in, which showed as a gray square.
+- Robot sync: `tools/bt_fleet_updater.py` (run by `update_gigis_bt.bat`) only copied the `fuzzy` face slices. It now also copies `lima_face.*.png` and the listening badge.
+- Docs: new `docs/LIMA_FACE.md` (with images), updated `docs/LIMA_MENTOR.md` and `CLAUDE.md`. Tests: new `tests/test_lima_expressions.py`, added to CI.
+
+**Validation:** unit tests: `test_lima_expressions` (17 tests) passes. `test_local_subsystems`, `test_bluetooth_compatibility` pass. `test_lima_mentor` and `test_virtual_robot` show the same 3 errors as before these changes (see known gaps). Virtual: a full December `monthly_checkin` was run on the virtual robot under Xvfb with the real face renderer. Faces were recorded per frame: listen, then think about 0.25 s after each answer, empathy for "stressed about my CS exam" and a finals rating of 2, happy for the greeting and "trivia night was so fun", and blinks during speech. Not run on the physical robot.
+
+**Known gaps:** keyword rules miss sarcasm and indirect language. Colors and the badge are unchecked on the 7-inch screen.
+
+**Merge notes (applying to the current branch):** kept the pronunciation fixes and developer-only voice (no speaking-rate changes in `robot_io.py`); added `test_lima_expressions.py` to CI. After merging, all 133 unit tests pass.
+
 ### Removed: Gigi features LIMA does not use (2026-12-07)
 
 **Why:** the team asked to clean the repo of everything LIMA does not use. The children's activity assets were already deleted, so most of this code could no longer run.

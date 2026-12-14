@@ -185,7 +185,10 @@ def make_speech(**kwargs):
             return super().generate_audio(text, file, *args, **kwargs)
 
     try:
-        return ReportingSpeech(**kwargs)
+        speech = ReportingSpeech(**kwargs)
+        if len(speech.languages) == 1 and getattr(speech, "model", None) is None:
+            raise RuntimeError("no text-to-speech engine could load")
+        return speech
     except Exception as e:
         # Real TTS needs its engine installed (Silero via PyTorch on Windows, Nix TTS on
         # the robot). Fall back to captions so the activity still runs.

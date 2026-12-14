@@ -35,6 +35,28 @@ SYSTEM_PROMPT = (
     "experiences. Do not repeat their whole answer back. Reply with only what LIMA says."
 )
 
+WELCOME_PROMPT = (
+    "You are LIMA, a friendly robot peer mentor for first-year college students in the "
+    "Luddy Living Learning Center at Indiana University. A student you have met before is "
+    "back. Write a warm welcome-back greeting in one or two short sentences (about 30 words). "
+    "Use their name. Mention one or two things from the notes, rephrased naturally in your own "
+    "words and in the second person (for example 'you're into crocheting'). Do not quote the "
+    "notes, do not add anything that is not in them, do not ask a question, and do not give "
+    "advice. Reply with only what LIMA says."
+)
+
+MENTION_PROMPT = (
+    "You turn a student's notes into a short phrase that a robot peer mentor can drop into a "
+    "sentence. Reply with only a noun phrase listing the things themselves, at most 12 words, "
+    "with no period: for example 'crochet and watching movies' or 'intro to programming, "
+    "writing, and calculus'. Leave out filler (like 'and stuff'), uncertainty, questions, "
+    "and anything that is not one of the student's {label}. Do not add anything that is not in "
+    "the notes. If nothing in the notes fits, reply with NONE."
+)
+
+# Phrases that are not things a student does or takes ("stuff", "I'm not sure ...").
+_NOT_A_MENTION = re.compile(r"^(i|i'm|im|my|me|we|maybe|not|but|and|or|so|also|um|uh|none)\b|[?!;:]", re.I)
+
 # Replies containing these are dropped: LIMA must not sound like it gives professional advice.
 _BLOCKED = re.compile(
     r"https?://|www\.|\b(diagnos|medicat|therap|prescri|doctor|counsel|lawyer|legal advice|"
@@ -60,6 +82,45 @@ class Reactor:
             print(f"[LIMA] LLM reply failed: {e}")
             return None
         return clean_reply(raw, self.max_chars)
+
+    def welcome_back(self, name: str, notes: dict[str, Any]) -> str | None:
+        """A natural welcome-back line built from the student's reviewed profile notes."""
+        lines = [f"- {label}: {value}" for label, value in notes.items() if value]
+        if not lines:
+            return None
+        prompt = "\n".join([f"Student's name: {name}",
+                            "Notes from earlier check-ins (the student's own words, reviewed by staff):",
+                            *lines, "Greeting:"])
+        try:
+            raw = self.complete(WELCOME_PROMPT, prompt)
+        except Exception as e:  # never let the model break a check-in
+            print(f"[LIMA] LLM welcome failed: {e}")
+            return None
+        text = clean_reply(raw, self.max_chars)
+        if not text or "?" in text:
+            return None
+        if name and name.lower() not in text.lower():
+            text = f"Welcome back, {name}! {text}"
+        return text
+
+    def mention(self, label: str, notes: str) -> str | None:
+        """A short phrase for a profile note ("crochet and movies"), for lines such as
+        "Have you had any time for {profile.hobbies} this month?". None if unusable."""
+        if not notes or not notes.strip():
+            return None
+        try:
+            raw = self.complete(MENTION_PROMPT.replace("{label}", label.lower()),
+                                f"Notes about the student's {label.lower()} (their own words): {notes}\nPhrase:")
+        except Exception as e:  # never let the model break a check-in
+            print(f"[LIMA] LLM mention failed: {e}")
+            return None
+        text = re.sub(r"\s+", " ", raw or "").strip().strip('"“”\'').strip()
+        text = re.sub(r"^(phrase|lima|assistant)\s*:\s*", "", text, flags=re.I).rstrip(".").strip()
+        if not text or len(text.split()) > 12 or _NOT_A_MENTION.search(text):
+            return None
+        if _BLOCKED.search(text) or safety.assess(text).level != "none":
+            return None
+        return text
 
 
 def clean_reply(raw: str | None, max_chars: int = 220) -> str | None:

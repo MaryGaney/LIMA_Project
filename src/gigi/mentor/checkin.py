@@ -3,7 +3,7 @@ Runs a LIMA one-on-one check-in script (Assets/mentor/checkins/*.json).
 
 Step types:
   say        {"text"}                               robot says a line
-  ask        {"text", "kind", "save_as", "acks", "branches", "if_profile", "unless_profile", "for_mentor", "react"}
+  ask        {"text", "kind", "save_as", "acks", "branches", "for_mentor", "react"}
              kind: text | list | scale (1-5 -> low/mid/high) | yesno
              save_as fields listed in store.PROFILE_FIELDS become profile proposals for staff review
   resources  {"topics": [...]} or {"from_answer": "<save_as>"}
@@ -20,12 +20,19 @@ short conversational reply from the on-robot language model (a comment and one
 follow-up question, see mentor/reactions.py) when the answer raised no safety
 concern; otherwise, or if the model is unavailable, the scripted acks are used.
 
-Text can use {name}, {profile.<field>}, and {answer.<save_as>}.
+Any step can also have "if_profile"/"unless_profile": "<field>" (run only if LIMA
+has, or lacks, a usable note for that field) and "if_returning": true/false (run
+only for students who have, or have not, finished a check-in before).
+
+Text can use {name}, {profile.<field>}, and {answer.<save_as>}. {profile.<field>}
+is a short phrase ("crochet and watching movies"), never the student's whole
+answer: the on-robot model shortens it, or only short notes are used (see mention()).
 Students can say or type "skip" for any question and "stop" to end.
 
 Spoken lines go through mentor_config.json's "pronunciations" and the Peer Mentor
 roster ("say"), so the voice says "make her space" while the transcript keeps
-"makerspace". Voice speed and pitch are developer settings (core/voice_settings.py),
+"makerspace". On the robot the speech engine applies them just before synthesis,
+so the virtual console and captions also show the real spelling. Voice speed and pitch are developer settings (core/voice_settings.py),
 not something students change.
 
 The robot is reached through a small I/O object (``say``, ``listen``), so the same
@@ -38,7 +45,7 @@ import re
 import time
 from typing import Any, Callable, Protocol
 
-from gigi.mentor import safety
+from gigi.mentor import emotion, safety
 from gigi.mentor.store import PROFILE_FIELDS, MentorStore
 
 STOP_WORDS = {"stop", "end", "quit", "/end", "end session", "stop please", "i want to stop"}
@@ -94,6 +101,36 @@ def pronounce(text: str, rules: list[tuple[re.Pattern, str]]) -> str:
     return text
 
 
+_NOT_A_NOTE_START = ("i", "i'm", "im", "my", "me", "maybe", "not", "but", "and", "or", "so", "also",
+                     "um", "uh", "like", "probably", "idk")
+_FILLER_NOTES = {"stuff", "things", "etc", "more", "other stuff", "other things", "everything", "nothing",
+                 "a lot", "lots", "whatever", "anything", "none", "n/a", "na"}
+
+
+def _short_notes(items: Any) -> list[str]:
+    """Notes short enough to say back as-is ("crochet", "calculus"), not sentences
+    ("I'm not sure where to find club information") or filler ("stuff")."""
+    items = [items] if isinstance(items, str) else list(items or [])
+    keep = []
+    for item in (str(i).strip().rstrip(".").strip() for i in items):
+        words = item.split()
+        first = words[0].lower() if words else ""
+        if (0 < len(words) <= 6 and first not in _NOT_A_NOTE_START and item.lower() not in _FILLER_NOTES
+                and not re.search(r"[,;:?!]", item)):
+            keep.append(item)
+    return keep
+
+
+def welcome_back_line(name: str, profile: dict[str, Any]) -> str:
+    """Scripted welcome-back, used when the on-robot model is unavailable."""
+    hobbies, classes = _short_notes(profile.get("hobbies")), _short_notes(profile.get("classes"))
+    if hobbies:
+        return f"Welcome back, {name}! Last time you told me you enjoy {join_list(hobbies[:3])}."
+    if classes:
+        return f"Welcome back, {name}! Last time you told me you're taking {join_list(classes[:3])}."
+    return f"Welcome back, {name}! It's good to see you again."
+
+
 def join_list(items: Any) -> str:
     if isinstance(items, str):
         return items
@@ -129,6 +166,13 @@ class CheckinRunner:
         self.io, self.store, self.flow, self.config = io, store, flow, config
         self.reactor = reactor  # mentor.reactions.Reactor, or None for scripted acks only
         self._pronunciations = pronunciation_rules(config)
+        # Robots apply respellings inside the speech engine (audio only); other IOs get
+        # the respelled text from say().
+        set_pronouncer = getattr(io, "set_pronouncer", None)
+        self._io_pronounces = callable(set_pronouncer)
+        if self._io_pronounces:
+            rules = self._pronunciations
+            set_pronouncer(lambda text: pronounce(text, rules))
         self._last_triage = "none"
         self.session = session
         self.typed_timeout, self.poll = typed_timeout, poll
@@ -138,6 +182,8 @@ class CheckinRunner:
         self._ack_index = 0
         self._pedal_hint_given = False
         self._shared: set[str] = set()
+        self.feeling = emotion.NEUTRAL_FEELING  # how the student seems, from their last reply
+        self._mentions: dict[str, str] = {}  # profile field -> short phrase (see mention())
 
     # ------------------------------------------------------------------
     # Talking and listening
@@ -147,35 +193,85 @@ class CheckinRunner:
         return self.session
 
     def render(self, text: str) -> str:
-        profile = (self.student or {}).get("profile", {})
-
         def sub(m: re.Match) -> str:
             key = m.group(1)
             if key == "name":
                 return (self.student or {}).get("preferred_name", "friend")
             if key.startswith("profile."):
-                return join_list(profile.get(key[8:], ""))
+                return self.mention(key[8:])
             if key.startswith("answer."):
                 return self.answers.get(key[7:], "")
             return m.group(0)
 
         return re.sub(r"\{([\w.]+)\}", sub, text)
 
+    def mention(self, field: str) -> str:
+        """A profile note as a short phrase for a line like "Have you had time for {profile.hobbies}?".
+
+        Notes are the student's own sentences ("I like to crochet, I'm not sure where to
+        find club information..."), so they are never pasted in whole: the on-robot model
+        shortens them ("crochet and watching movies"), or only short notes are used. An
+        empty result makes "if_profile" steps skip (the "unless_profile" version runs)."""
+        if field not in self._mentions:
+            items = ((self.student or {}).get("profile") or {}).get(field)
+            phrase = None
+            if items and self.reactor is not None and hasattr(self.reactor, "mention"):
+                phrase = self.reactor.mention(field.replace("_", " "), join_list(items))
+            self._mentions[field] = phrase or join_list(_short_notes(items)[:3])
+        return self._mentions[field]
+
+    def returning(self) -> bool:
+        """Has this student finished a check-in with LIMA before?"""
+        student = self.student or {}
+        return bool(student.get("last_seen") or student.get("profile"))
+
+    def applies(self, step: dict[str, Any]) -> bool:
+        """Step conditions: "if_profile"/"unless_profile" (a usable profile note exists)
+        and "if_returning" (true: only returning students; false: only new ones)."""
+        if step.get("if_profile") and not self.mention(step["if_profile"]):
+            return False
+        if step.get("unless_profile") and self.mention(step["unless_profile"]):
+            return False
+        if "if_returning" in step and bool(step["if_returning"]) != self.returning():
+            return False
+        return True
+
+    def _mood(self, mood: str, now: bool = True) -> None:
+        """Show a facial expression, if the robot has a face (see mentor/emotion.py)."""
+        set_mood = getattr(self.io, "set_mood", None)
+        if callable(set_mood):
+            try:
+                set_mood(mood, now=now)
+            except Exception:
+                pass
+
+    def _wait(self, seconds: float) -> None:
+        """Wait between polls; a robot with a face keeps blinking meanwhile."""
+        idle = getattr(self.io, "idle", None)
+        if callable(idle):
+            idle(seconds)
+        else:
+            self.sleep(seconds)
+
     def say(self, text: str) -> None:
         text = self.render(text)
         session = self._refresh()
         self.store.add_message(session["id"], "robot", text)
-        self.io.say(pronounce(text, self._pronunciations), muted=bool(session.get("muted")))
+        # The face changes when the line starts playing, so "thinking" covers speech synthesis.
+        self._mood(emotion.mood_for_line(text, self.feeling), now=False)
+        spoken = text if self._io_pronounces else pronounce(text, self._pronunciations)
+        self.io.say(spoken, muted=bool(session.get("muted")))
 
     def get_reply(self) -> str | None:
         """Next student reply (typed or spoken). Returns None for skip; raises EndSession for stop."""
         session = self._refresh()
+        self._mood(emotion.LISTEN)
         text = self.store.take_typed(session["id"])
         channel = "typed"
         if text is None and session["mode"] == "type":
             deadline = self.clock() + self.typed_timeout
             while text is None and self.clock() < deadline:
-                self.sleep(self.poll)
+                self._wait(self.poll)
                 session = self._refresh()
                 if session["status"] == "ended":
                     raise EndSession()
@@ -198,6 +294,9 @@ class CheckinRunner:
         lowered = text.lower().strip(" .!")
         if lowered in STOP_WORDS:
             raise EndSession()
+        if text:
+            self.feeling = emotion.read_student(text)
+            self._mood(emotion.THINK)
         self._triage(text)
         if not text or lowered in SKIP_WORDS:
             return None
@@ -225,6 +324,7 @@ class CheckinRunner:
                                      "and let go when you're done. You can also type."))
         retries = 0
         while True:
+            self._mood(emotion.LISTEN)
             deadline = self.clock() + self.typed_timeout
             while True:
                 pedal = self._pedal()
@@ -233,7 +333,7 @@ class CheckinRunner:
                 if self.clock() >= deadline:
                     self.say("I'll stop here for now since I haven't heard back. You can start a new check-in any time.")
                     raise EndSession()
-                self.sleep(self.poll)
+                self._wait(self.poll)
                 session = self._refresh()
                 if session["status"] == "ended":
                     raise EndSession()
@@ -245,6 +345,7 @@ class CheckinRunner:
                 return text, "voice"
             # The pedal was pressed but nothing was understood: ask again instead of skipping.
             retries += 1
+            self.feeling = emotion.NEUTRAL_FEELING
             self.say(self.config.get("push_to_talk_retry",
                                      "Sorry, I didn't catch that. Hold the pedal down the whole time you're talking, "
                                      "then let go."))
@@ -260,6 +361,7 @@ class CheckinRunner:
         result = safety.assess(text)
         self._last_triage = result.level
         if result.level == "urgent":
+            self.feeling = emotion.DISTRESS  # calm face for the rest of the session
             self.store.flag_session(self.session["id"], "urgent", result.reason)
             for line in self.config["crisis"]["message"]:
                 self.say(line)
@@ -276,6 +378,7 @@ class CheckinRunner:
     def get_reply_raw(self) -> str:
         """A reply without further triage (used right after crisis resources)."""
         session = self._refresh()
+        self._mood(emotion.LISTEN)
         text = self.store.take_typed(session["id"])
         if text is None and session["mode"] != "type":
             text = self.io.listen()
@@ -329,10 +432,7 @@ class CheckinRunner:
             self._ack_index += 1
 
     def step_ask(self, step: dict[str, Any]) -> None:
-        profile = (self.student or {}).get("profile", {})
-        if step.get("if_profile") and not profile.get(step["if_profile"]):
-            return
-        if step.get("unless_profile") and profile.get(step["unless_profile"]):
+        if not self.applies(step):
             return
         kind = step.get("kind", "text")
         answer = self.ask(step["text"])
@@ -344,6 +444,7 @@ class CheckinRunner:
                 value = parse_scale(answer or "")
             if value is not None:
                 branch_key = "low" if value <= 2 else "mid" if value == 3 else "high"
+                self.feeling = emotion.feeling_from_scale(value)
         elif answer and kind == "yesno":
             value = parse_yesno(answer)
             branch_key = None if value is None else ("yes" if value else "no")
@@ -390,6 +491,8 @@ class CheckinRunner:
     def run_steps(self, steps: list[dict[str, Any]]) -> None:
         for step in steps:
             if step.get("months") and self.current_month() not in {month_number(m) for m in step["months"]}:
+                continue
+            if not self.applies(step):
                 continue
             kind = step.get("type")
             if kind == "say":
@@ -439,13 +542,28 @@ class CheckinRunner:
     def _greet(self) -> None:
         profile = self.student.get("profile", {})
         name = self.student["preferred_name"]
-        if profile.get("hobbies") or profile.get("classes"):
-            memory = (f" Last time you told me you enjoy {join_list(profile['hobbies'])}."
-                      if profile.get("hobbies") else
-                      f" Last time you mentioned taking {join_list(profile['classes'])}.")
-            self.say(f"Welcome back, {name}!{memory}")
-        else:
-            self.say(f"Hi {name}, thanks for stopping by.")
+        notes = {"Hobbies": join_list(profile.get("hobbies")), "Classes": join_list(profile.get("classes"))}
+        if not any(notes.values()):
+            if self.returning():
+                self.say(f"Welcome back, {name}! It's good to see you again.")
+            else:
+                self.say(f"Hi {name}, thanks for stopping by.")
+            return
+        # Profile notes are often whole sentences ("I like to crochet, I'm not sure..."), so
+        # pasting them into a template sounds clunky. The on-robot model rephrases them; the
+        # scripted fallback only quotes short notes such as "crochet and movies".
+        line = None
+        if self.reactor is not None and hasattr(self.reactor, "welcome_back"):
+            line = self.reactor.welcome_back(name, notes)
+        if not line:
+            hobbies, classes = self.mention("hobbies"), self.mention("classes")
+            if hobbies:
+                line = f"Welcome back, {name}! Last time you told me you enjoy {hobbies}."
+            elif classes:
+                line = f"Welcome back, {name}! Last time you told me you're taking {classes}."
+            else:
+                line = f"Welcome back, {name}! It's good to see you again."
+        self.say(line)
 
     def run(self) -> dict[str, Any]:
         session_id = self.session["id"] if self.session else None

@@ -602,6 +602,29 @@ def _lima_web() -> Any:
     return _lima_web_service
 
 
+def _lima_web_on_boot(delay: float = 5.0) -> dict[str, Any] | None:
+    """Start the LIMA web page at boot when ``mentor_config.json`` sets ``web_page.start_on_boot``.
+
+    Students' phones and staff logins then work as soon as the robot is on, without
+    anyone connecting the Gigi app first. ``LIMA_WEB_ON_BOOT=0`` turns this off.
+    """
+    if os.environ.get("LIMA_WEB_ON_BOOT", "").lower() in ("0", "off", "false"):
+        return None
+    try:
+        from gigi.mentor.content import load_config
+
+        settings = load_config().get("web_page") or {}
+    except Exception as e:
+        print(f"[Daemon] Could not read LIMA web page settings: {e}")
+        return None
+    if not settings.get("start_on_boot"):
+        return None
+    time.sleep(delay)
+    status = _lima_web().start(_robot_ip())
+    print(f"[Daemon] {status['message']}")
+    return status
+
+
 def _robot_ip() -> str | None:
     ip = get_wifi_status().get("ip")
     return ip if ip and ip != "No IP" else None
@@ -3247,6 +3270,7 @@ def main() -> None:
         execution_manager.start_ambient(greeting=True)
 
     threading.Thread(target=ambient_bootstrap, daemon=True).start()
+    threading.Thread(target=_lima_web_on_boot, name="lima-web-on-boot", daemon=True).start()
 
     try:
         while True:

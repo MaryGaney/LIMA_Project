@@ -36,8 +36,9 @@ ENGINES = ("auto", "piper", "nix", "silero")
 RATE_MIN, RATE_MAX = 0.6, 1.6
 PITCH_MIN, PITCH_MAX = -4.0, 4.0
 
-# A little faster than the model's own pace sounds more natural and conversational.
-DEFAULT_RATE = 1.1
+# Faster than the model's own pace sounds more natural and conversational
+# (1.1 still sounded slow to the team on 2026-12-09).
+DEFAULT_RATE = 1.3
 
 DEFAULTS: dict[str, Any] = {
     "engine": "auto",
@@ -113,6 +114,15 @@ def piper_model_path(voice: str) -> Path:
     return PIPER_DIR / f"{voice}.onnx"
 
 
+def effective_voice(settings: dict[str, Any]) -> str:
+    """The Piper voice to load: the configured one, or the default if it is not installed."""
+    voice = settings["voice"]
+    if not piper_model_path(voice).exists() and piper_model_path(DEFAULT_VOICE).exists():
+        print(f"[Voice] {voice} is not installed; using {DEFAULT_VOICE}.")
+        return DEFAULT_VOICE
+    return voice
+
+
 def piper_available() -> bool:
     try:
         import piper  # noqa: F401
@@ -128,12 +138,21 @@ def installed_piper_voices() -> list[str]:
     return sorted(p.stem for p in PIPER_DIR.glob("*.onnx") if (p.parent / f"{p.name}.json").exists())
 
 
-def resolve_engine(settings: dict[str, Any], legacy_engine: str) -> str:
-    """Pick the engine that will actually run, given what is installed."""
+def resolve_engine(settings: dict[str, Any], legacy_engine: str, silero_available: bool = True) -> str:
+    """Pick the engine that will actually run, given what is installed.
+
+    ``silero_available`` is False when PyTorch is missing: Silero cannot load, so a
+    ``silero`` setting falls back to Piper (or the legacy engine) instead of leaving
+    the robot without a voice.
+    """
     engine = settings["engine"]
-    piper_ready = piper_available() and piper_model_path(settings["voice"]).exists()
+    piper_ready = piper_available() and piper_model_path(effective_voice(settings)).exists()
     if engine in ("auto", "piper") and piper_ready:
         return "piper"
+    if engine == "silero" and not silero_available:
+        fallback = "piper" if piper_ready else (legacy_engine if legacy_engine != "silero" else "nix")
+        print(f"[Voice] Silero needs PyTorch, which is not installed; using {fallback}.")
+        return fallback
     if engine == "piper":
         print(f"[Voice] Piper requested but not ready (package or {settings['voice']}.onnx missing); "
               f"using {legacy_engine}. Run: python tools/download_voices.py")

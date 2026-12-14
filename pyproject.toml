@@ -64,6 +64,8 @@ speaker_recognition = [
 ]
 dev = [
     "pytest>=7.4.0",
+    # tools/lima_qr.py: printable QR codes for the LIMA web page
+    "segno>=1.5",
     "ruff>=0.1.0",
     "black>=23.0.0",
 ]

@@ -6,7 +6,7 @@
   "steps": [
     {"type": "say", "text": "Let's catch up on how this month has been going."},
 
-    {"type": "ask", "if_profile": "classes", "text": "Last time you mentioned {profile.classes}. How are classes going? Any big tests or projects coming up that you're worried about or getting ready for?", "kind": "text", "save_as": "classes_update",
+    {"type": "ask", "if_profile": "classes", "text": "Last time you told me you're taking {profile.classes}. How are those classes going? Any big tests or projects coming up that you're worried about or getting ready for?", "kind": "text", "save_as": "classes_update",
      "acks": ["Thanks for the update.", "Good to know."]},
     {"type": "ask", "unless_profile": "classes", "text": "How are classes going? Any big tests or projects coming up that you're worried about or getting ready for?", "kind": "text", "save_as": "classes_update",
      "acks": ["Thanks for the update."]},

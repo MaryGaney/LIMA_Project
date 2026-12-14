@@ -3,7 +3,8 @@
   "title": "Getting to know you (first check-in)",
   "description": "A first one-on-one: classes, interests, and how the student is settling in.",
   "steps": [
-    {"type": "say", "text": "It's nice to meet you, {name}. I'd love to learn a little about you so I can be more helpful."},
+    {"type": "say", "if_returning": false, "text": "It's nice to meet you, {name}. I'd love to learn a little about you so I can be more helpful."},
+    {"type": "say", "if_returning": true, "text": "I'd love to hear what's new with you, so I can be more helpful."},
     {"type": "ask", "text": "What classes are you taking this semester?", "kind": "list", "save_as": "classes", "react": true,
      "acks": ["Thanks! That sounds like a full schedule.", "Got it, thanks for sharing."]},
     {"type": "ask", "text": "What is your major, or a major you're thinking about?", "kind": "text", "save_as": "major", "react": true,

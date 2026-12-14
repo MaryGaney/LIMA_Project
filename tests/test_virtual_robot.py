@@ -109,12 +109,14 @@ class TestVirtualHearingAndSpeech(unittest.TestCase):
         self.assertIsInstance(speech, VirtualSpeech)
 
     def test_speech_caption_timing_and_envelope(self):
-        from gigi.virtual.speech import VirtualSpeech, estimate_duration
+        from gigi.virtual.speech import WORDS_PER_SECOND, VirtualSpeech, estimate_duration
 
         speech = VirtualSpeech()
         key = speech.update_audio_objects(text="Hello there friend")
         obj = speech.audio_objects[key]
-        self.assertAlmostEqual(obj["duration"], estimate_duration("Hello there friend"))
+        # the robot's speaking rate (data/settings/voice.json, default 1.1) shortens the caption
+        expected = estimate_duration("Hello there friend", WORDS_PER_SECOND * speech._rate())
+        self.assertAlmostEqual(obj["duration"], expected)
         self.assertEqual(len(obj["envelope"]), int(-(-obj["duration"] // speech.sample_rate)))
         start = [None]
         stop = threading.Event()

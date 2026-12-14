@@ -5,7 +5,10 @@
   "_pronunciations_note": "How LIMA should say words its voice gets wrong. Only the spoken audio changes; transcripts and the chat screen keep the normal spelling. Whole words, any capitalization; a trailing s is kept (makerspaces).",
   "pronunciations": {
     "makerspace": "make her space",
-    "maker space": "make her space"
+    "maker space": "make her space",
+    "hobbies": "hobbeez",
+    "movies": "moveez",
+    "buddies": "buddeez"
   },
   "_peer_mentors_note": "LLC Peer Mentors (2026-27). 'say' is how LIMA pronounces the name (used automatically as a pronunciation). Peer Mentors still need a LIMA web app login, created by an admin with: gigi lima-user add <username> --role mentor",
   "peer_mentors": [
@@ -25,6 +28,8 @@
     {"name": "Sammi", "say": "Sam-ee"},
     {"name": "Olivia"}
   ],
+  "_web_page_note": "The LIMA web page (student typing on phones, Peer Mentor/staff login) on port 5080. start_on_boot: the robot turns it on at every start, so nobody has to connect the Gigi app first. Staff can still turn it off from the app's LIMA tab.",
+  "web_page": {"start_on_boot": true},
   "_llm_replies_note": "Short conversational replies to what a student shares, from a language model running ON the robot (Ollama), so answers never leave the robot. Only ask steps marked \"react\": true get one (light topics like classes and hobbies, never struggles or requests for help). If the model is not running or is slow, LIMA uses the step's scripted acknowledgement instead.",
   "llm_replies": {
     "enabled": true,

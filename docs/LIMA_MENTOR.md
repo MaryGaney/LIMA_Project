@@ -26,12 +26,12 @@ You can also run a check-in directly from the Virtual Robot Console's **LIMA che
 
 ## The face
 
-`lima` is now the default face for every activity. It has soft mint eyes on a plum screen, chosen to contrast with the purple body and keep glare low. It is robot-like rather than human, and expressive without being childlike. It blinks, talks, smiles, and looks around using the same frame names as the original face.
+`lima` is the default face for every activity. Since the December 2026 redesign it has glowing aqua eyes, eyebrows and a mouth on a deep navy screen (the "mascot" style), and it changes expression during check-ins: it looks attentive while listening, thinks while it prepares an answer, smiles at good news, looks sympathetic when a student is struggling, and stays calm (never grinning) for serious topics. It blinks while talking and while waiting, and a microphone badge in the top-right corner shows whenever the microphone is on.
 
-The December 2026 redesign makes it friendlier: big round eyes with white highlights, set low and close to a wide smile, small pink cheeks under the eyes, and a softly lit screen. (The first version's large blank eyes, distant mouth, and wide-set cheek marks read as staring, and the cheeks looked like a stretched nose.) Because the features sit lower, `lima` uses its own band split in `face_definitions.py` (Eyes 0-60%, Nose 60-64%, Mouth 64-100%); the generator refuses to write frames that draw into the Nose band.
+See **[LIMA_FACE.md](LIMA_FACE.md)** for the moods, how LIMA picks one, the color themes, and how to change or add expressions.
 
-- Change the design: edit the colors and shapes at the top of `tools/generate_lima_face.py`, then run `python tools/generate_lima_face.py --preview` and look at `data/lima_face_preview.png`.
-- Switch back to the original face: set `GIGI_FACE=fuzzy`.
+- Change the look: `python tools/generate_lima_face.py --theme sunrise` (or `sky`, `lavender`, or `plum` for the v2 mint-on-plum face) uses the classic style; run it without `--theme` for the mascot face. Then restart LIMA.
+- Switch back to the original Gigi face: set `GIGI_FACE=fuzzy`.
 
 ## The voice
 
@@ -39,11 +39,11 @@ The December 2026 redesign makes it friendlier: big round eyes with white highli
 | --- | --- |
 | Engine | [Piper](https://github.com/OHF-Voice/piper1-gpl): neural TTS that runs in real time on CPUs like the Orange Pi's RK3588 |
 | Default voice | `en_US-amy-medium` (about 199 Hz), picked by the team in December 2026 as natural, slightly higher, semi-feminine but gender-neutral. The earlier default, `en_US-sam-medium` (open non-binary **Sam** dataset, Apache-2.0), still works |
-| Speed | 1.1x by default (a little faster sounds more natural); 0.6x to 1.6x |
+| Speed | 1.3x by default (faster sounds more natural); 0.6x to 1.6x |
 | Pitch | Optional shift of -4 to +4 semitones |
 | Fallback | If Piper or the voice file is missing, the robot uses its previous voice (Nix TTS) |
 
-**Developers only.** Students, Peer Mentors, and staff cannot change the voice: the web app has no voice page and students no longer have a speed slider. Developers set it in `data/settings/voice.json` on each robot (keys `engine`, `voice`, `rate`, `pitch_semitones`); the robot rereads it before every sentence. The team's setting is `{"engine": "piper", "voice": "en_US-amy-medium", "speaker_id": null, "rate": 1.1, "pitch_semitones": 0.0}`; `tools/lima_bt_packages.py` writes it to the robot.
+**Developers only.** Students, Peer Mentors, and staff cannot change the voice: the web app has no voice page and students no longer have a speed slider. Developers set it in `data/settings/voice.json` on each robot (keys `engine`, `voice`, `rate`, `pitch_semitones`); the robot rereads it before every sentence. The team's setting is `{"engine": "piper", "voice": "en_US-amy-medium", "speaker_id": null, "rate": 1.3, "pitch_semitones": 0.0}`; `tools/lima_bt_packages.py` writes it to the robot.
 
 **Choosing a voice.** No synthetic voice is heard as gender-neutral by every listener, and pitch alone does not make a voice sound neutral. Pick by listening, ideally with LLC students:
 
@@ -60,7 +60,7 @@ The audition page plays the same mentor lines in each candidate voice (including
 
 ## Pronunciation and Peer Mentor names
 
-`mentor_config.json` has a `pronunciations` table (spoken spelling only; the transcript keeps the real word), for example "makerspace" is said "make her space". The `peer_mentors` roster lists the LLC's Peer Mentors; a `say` entry fixes how LIMA pronounces a name (Bhumika "Boom-ick-uh", Lison "Lee-zohn", Sammi "Sam-ee"). Add new words or names there.
+`mentor_config.json` has a `pronunciations` table (spoken spelling only: the robot's speech engine applies it just before synthesis, so transcripts, captions, and the virtual console keep the real word), for example "makerspace" is said "make her space", and "hobbies", "movies", and "buddies" are respelled because Piper says them like "hobbis" (check a word with `PiperVoice.phonemize`). The `peer_mentors` roster lists the LLC's Peer Mentors; a `say` entry fixes how LIMA pronounces a name (Bhumika "Boom-ick-uh", Lison "Lee-zohn", Sammi "Sam-ee"). Add new words or names there.
 
 ## Conversational replies (on-robot language model)
 
@@ -83,7 +83,7 @@ The Gigi app (`gigi-app` repository) has a **LIMA** tab:
 3. **Type on my phone** turns on the LIMA web page on the robot (daemon command `lima_web`) and shows a QR code for `http://<robot-ip>:5080/student`. The student scans it on the same Wi-Fi, types their name and pronouns, and LIMA starts the check-in. A second QR code opens the Peer Mentor / staff login.
 4. Admin login and student management stay on the robot's web page; nothing about students is stored in the app.
 
-The daemon commands are `lima_web`, `lima_web_stop`, and `lima_web_status`; each replies with `{"status": "lima_web", "running", "student_url", "staff_url", "has_admin", ...}`. The page is off after every boot. While it runs, the daemon starts check-ins that students begin on their phones (the web page cannot send its own command while the app holds the daemon's single connection). Create the first admin on the robot with `gigi lima-user add <username> --role admin`, and mentors with `--role mentor`. Known gaps: plain HTTP on the local network, local passwords, and the student page trusts the typed name.
+The page now also starts at every boot (`"web_page": {"start_on_boot": true}` in `mentor_config.json`; `LIMA_WEB_ON_BOOT=0` overrides it), so students can use it without anyone connecting the app first. Printable QR codes come from `python tools/lima_qr.py --address <robot address>` (or `--hotspot` for the robot's own Wi-Fi at 10.42.0.1); see `LIMA_USER_GUIDE.md` for the network trade-offs. The daemon commands are `lima_web`, `lima_web_stop`, and `lima_web_status`; each replies with `{"status": "lima_web", "running", "student_url", "staff_url", "has_admin", ...}`. While it runs, the daemon starts check-ins that students begin on their phones (the web page cannot send its own command while the app holds the daemon's single connection). Create the first admin on the robot with `gigi lima-user add <username> --role admin`, and mentors with `--role mentor`. Known gaps: plain HTTP on the local network, local passwords, and the student page trusts the typed name.
 
 ## Typing instead of talking
 
@@ -130,7 +130,7 @@ Every check-in follows the same order:
 1. LIMA asks "What is your name?", unless they gave it in the web app (where they can also set or update their pronouns).
 2. It explains what it keeps, who reads it, and when it will tell staff.
 3. It asks for consent. If the student says no, nothing is kept.
-4. It greets the student, mentioning things it remembers from earlier visits.
+4. It greets the student, mentioning things it remembers from earlier visits. The on-robot model rephrases the saved notes into one natural sentence; without it, LIMA only repeats short notes ("crochet and movies") and otherwise just says it's good to see them again. Questions that refer back to notes (`{profile.classes}`, `{profile.hobbies}`) use a short phrase written by the on-robot model ("intro to programming and calculus") or only short notes, never the student's whole saved answer; with nothing usable, the generic version of the question runs. Steps marked `"if_returning": true/false` run only for returning or new students (for example, only new students hear "It's nice to meet you").
 5. It runs the check-in script.
 
 Students can say or type **skip** for any question and **stop** to end.
