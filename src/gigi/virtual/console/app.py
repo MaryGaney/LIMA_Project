@@ -262,7 +262,8 @@ def create_app(state: Optional[ConsoleState] = None, launch_env: Optional[Dict[s
         try:
             from gigi.mentor.content import list_flows
 
-            return [{"target": f"mentor_checkin_{f['id']}", "label": f["title"]} for f in list_flows()]
+            walk_up = {"target": "mentor_checkin_walk_up", "label": "Walk-up: LIMA asks (first time or monthly)"}
+            return [walk_up] + [{"target": f"mentor_checkin_{f['id']}", "label": f["title"]} for f in list_flows()]
         except Exception:
             return []
 

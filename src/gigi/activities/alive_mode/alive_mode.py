@@ -169,10 +169,25 @@ def main() -> None:
     signal.signal(signal.SIGINT, handle_signal)
     signal.signal(signal.SIGTERM, handle_signal)
 
+    # --- LIMA walk-up check-ins (foot pedal while idle, see mentor/walk_up.py) ---
+    walk_up = None
+    try:
+        from gigi.mentor.walk_up import walk_up_settings
+
+        walk_up = walk_up_settings()
+    except Exception as e:
+        print(f"[Alive Mode] LIMA walk-up check-ins unavailable: {e}")
+
     try:
         # --- Optional greeting and transition to released motors ---
         if args.identify:
             greeting_text = "Hi there! Here I am!"
+        elif walk_up is not None:
+            greeting_text = walk_up.get(
+                "boot_greeting",
+                "Hi! I'm LIMA. To talk with me, hold down the foot pedal and say hi.")
+            if ANNOUNCE_BT_ID_ON_WAKEUP and not is_first_bt_connection_done():
+                greeting_text = f"{greeting_text} My Bluetooth name is Gigi {get_robot_spoken_bt_id()}."
         elif ANNOUNCE_BT_ID_ON_WAKEUP and not is_first_bt_connection_done():
             spoken_id = get_robot_spoken_bt_id()
             greeting_text = (
@@ -235,7 +250,24 @@ def main() -> None:
             "(screen-only, zero motor power). "
             "Press Ctrl+C or send stop signal to exit."
         )
+        pedal = getattr(gigi.hearing, "push_to_talk", None) if (walk_up is not None and gigi.hearing) else None
+        if pedal is not None:
+            print("[Alive Mode] LIMA walk-up: press the foot pedal and say hi to start a check-in.")
         while running:
+            # A student pressed the pedal: greet them and run a walk-up check-in.
+            if pedal is not None and pedal.available and pedal.pressed:
+                try:
+                    from gigi.mentor.walk_up import handle_pedal_press
+
+                    handle_pedal_press(gigi)
+                except Exception as e:
+                    print(f"[Alive Mode] Walk-up check-in failed: {e}")
+                pedal.wait_for(False, timeout=30.0)  # a pedal still held must not start a new session
+                gigi.face.run_sequence("idle")
+                last_look_around_time = time.time()
+                next_blink_time = time.time() + random.uniform(3.0, 6.0)
+                continue
+
             # Blinks use a scheduled deadline, resampled after each blink.
             # These face sequences do not request physical motor movement.
             if time.time() >= next_blink_time:

@@ -55,6 +55,39 @@ YES = re.compile(r"\b(yes|yeah|yep|sure|ok|okay|of course|definitely|please|y)\b
 NO = re.compile(r"\b(no|nope|nah|not really|don'?t|n)\b", re.I)
 
 
+# "Walk-up" sessions start without a chosen check-in: LIMA asks the student's name, then
+# which check-in they came for, and continues with that one (mentor_config.json "walk_up").
+WALK_UP_ID = "walk_up"
+WALK_UP_QUESTION = "Hi {name}! Are you here for the first time, or for your monthly check-in?"
+WALK_UP_RETRY = "Sorry, I didn't catch that. You can say first time, or monthly check-in."
+# Checked in order. A student who says "not my first time" has been here before.
+WALK_UP_ROUTES = [
+    {"flow": "monthly_checkin", "words": [r"not (my |the )?first", r"month\w*", r"been here before", r"came before",
+                                          r"returning", r"\bback\b", r"again"]},
+    {"flow": "first_meeting", "words": [r"first", r"\bnew\b", r"never", r"haven'?t (been|come|talked)"]},
+    {"flow": "exam_prep", "words": [r"exams?", r"tests?", r"midterms?", r"finals?", r"study\w*"]},
+    {"flow": "resource_finder", "words": [r"question", r"where (can|do|is)", r"how do i", r"looking for"]},
+    {"flow": "belonging", "words": [r"meet (people|friends)", r"friends", r"clubs?", r"belong\w*"]},
+    {"flow": "monthly_checkin", "words": [r"check[- ]?in", r"catch up"]},
+]
+
+
+def walk_up_flow() -> dict[str, Any]:
+    """The placeholder flow a walk-up session starts with (see CheckinRunner._route)."""
+    return {"id": WALK_UP_ID, "title": "Walk-up (LIMA asks which check-in)", "route": True, "steps": []}
+
+
+def match_route(text: str | None, routes: list[dict[str, Any]] | None = None) -> str | None:
+    """The check-in a student's answer asks for ("first time" -> first_meeting), or None."""
+    text = (text or "").lower()
+    if not text:
+        return None
+    for route in routes or WALK_UP_ROUTES:
+        if any(re.search(rf"(?<![\w'])(?:{w})", text) for w in route.get("words", [])):
+            return route["flow"]
+    return None
+
+
 MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", "august",
                "september", "october", "november", "december")
 
@@ -521,10 +554,33 @@ class CheckinRunner:
             name = self.ask(f"Hi! I'm {self.config.get('robot_name', 'LIMA')}. What is your name?")
             if name:
                 break
-        name = re.sub(r"^(hi|hello|hey)[,!.]?\s+", "", (name or "friend").strip(), flags=re.I)
+        self._name_answer = name or ""
+        name = re.sub(r"^(hi|hello|hey)( lima)?[,!.]?\s+", "", (name or "friend").strip(), flags=re.I)
         name = re.sub(r"^(my name is|my name'?s|i'?m|i am|call me|it'?s)\s+", "", name, flags=re.I)
-        self.student = self.store.find_or_create_student(name.split(".")[0][:40])
+        # "Sam, and I'm here for my monthly check-in": keep only the name.
+        name = re.split(r"[,.!?;]|\s+(and|i'?m|i am|here)\b", name, maxsplit=1, flags=re.I)[0].strip() or "friend"
+        self.student = self.store.find_or_create_student(name[:40])
         self.store.update_session(self.session["id"], student_id=self.student["id"])
+
+    def _route(self) -> None:
+        """Walk-up sessions: ask which check-in the student came for, then switch to it."""
+        from gigi.mentor.content import list_flows, load_flow
+
+        settings = self.config.get("walk_up") or {}
+        routes = settings.get("routes") or WALK_UP_ROUTES
+        available = {f["id"] for f in list_flows()}
+        routes = [r for r in routes if r.get("flow") in available]
+        choice = match_route(getattr(self, "_name_answer", ""), routes)  # "I'm Sam, here for my monthly"
+        for attempt in range(2):
+            if choice:
+                break
+            answer = self.ask(settings.get("question", WALK_UP_QUESTION) if attempt == 0
+                              else settings.get("retry", WALK_UP_RETRY))
+            choice = match_route(answer, routes)
+        if not choice:
+            choice = "monthly_checkin" if self.returning() else "first_meeting"
+        self.flow = load_flow(choice)
+        self.store.update_session(self.session["id"], flow=choice)
 
     def _consent(self) -> bool:
         for line in self.config["disclosure"]:
@@ -571,6 +627,8 @@ class CheckinRunner:
             self._identify()
             session_id = self.session["id"]
             self.store.update_session(session_id, status="active")
+            if self.flow.get("route"):
+                self._route()
             if not self._consent():
                 self.say(self.config["declined"])
                 self.store.update_session(session_id, consent=0, status="declined", ended=self.clock())

@@ -105,7 +105,10 @@ class LimaWebService:
         """Start the oldest waiting web check-in if the robot is free. Returns its session id."""
         if self.is_busy():
             return None
-        pending = self._store().next_pending_session()
+        store = self._store()
+        if hasattr(store, "has_active_session") and store.has_active_session():
+            return None  # a student is already talking with LIMA (e.g. walked up and used the pedal)
+        pending = store.next_pending_session()
         if not pending or pending["id"] in self._launched:
             return None
         self._launched.add(pending["id"])

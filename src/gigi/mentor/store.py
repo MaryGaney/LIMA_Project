@@ -273,6 +273,13 @@ class MentorStore:
                 "SELECT * FROM sessions WHERE status = 'pending' AND created > ? ORDER BY created LIMIT 1",
                 (time.time() - max_age,)).fetchone())
 
+    def has_active_session(self, max_age: float = 1800.0) -> bool:
+        """True while a check-in is running on the robot (for example a walk-up started with the pedal)."""
+        with self.connect() as db:
+            return db.execute(
+                "SELECT 1 FROM sessions WHERE status = 'active' AND COALESCE(started, created) > ? LIMIT 1",
+                (time.time() - max_age,)).fetchone() is not None
+
     def claim_pending_session(self, flow: str, max_age: float = 180.0) -> dict[str, Any] | None:
         """Called by the robot: take the newest web-started session for this check-in."""
         with self.connect() as db:
@@ -293,7 +300,8 @@ class MentorStore:
             return self._session(db.execute("SELECT * FROM sessions WHERE token = ?", (token,)).fetchone())
 
     def update_session(self, session_id: int, **fields: Any) -> None:
-        allowed = {"student_id", "mode", "muted", "rate", "status", "consent", "started", "ended", "followup_note"}
+        allowed = {"student_id", "flow", "mode", "muted", "rate", "status", "consent", "started", "ended",
+                   "followup_note"}
         sets = [f"{k} = ?" for k in fields if k in allowed]
         args = [fields[k] for k in fields if k in allowed]
         if sets:

@@ -19,8 +19,9 @@ This repository is being adapted from Gigi, an educational robot for children, i
 - the `lima` face (default; "mascot" style: aqua features and eyebrows on navy) with moods (`listen`, `think`, `happy`, `empathy`, `calm`) picked by `mentor/emotion.py`, natural blinks, and a microphone badge while listening (see `docs/LIMA_FACE.md`), and the Piper voice `en_US-amy-medium` at 1.3x speed (developer-only settings)
 - typed input and mute
 - push-to-talk USB foot pedal (`perception/push_to_talk.py`): the microphone is used only while it is held, and the robot waits without re-prompting
+- walk-up check-ins (`mentor/walk_up.py`): while the robot is idle, a student holds the pedal and says hi; LIMA asks their name and "first time or monthly check-in?" and runs that check-in (`walk_up` in `mentor_config.json`; also `mentor_checkin_walk_up`)
 - five scripted check-ins in `Assets/mentor/checkins/`, with consent, skip/stop, and memory of reviewed profile facts. One-on-ones are **monthly**: `monthly_checkin` asks every-month questions plus month-specific ones (steps with `"months"`; September to December so far)
-- keyword safety triage (`mentor/safety.py`)
+- keyword safety triage (`mentor/safety.py`), including third-person and slang phrasings ("kill themselves", "kms") and everyday low-mood words
 - the LIMA web app (`gigi lima`): kiosk + mentor/staff review that deletes transcripts after review or retention
 - conversational replies on light check-in questions (`mentor/reactions.py`, steps marked `"react": true`) from an on-robot Ollama model only, skipped after any safety triage; pronunciations and the Peer Mentor roster in `mentor_config.json`
 - the Gigi app's LIMA tab (`gigi-app` repo) starts check-ins over Bluetooth and turns on the robot's LIMA web page (daemon `lima_web`, `mentor/web_service.py`) with QR codes for phones and staff login
@@ -32,7 +33,8 @@ This repository is being adapted from Gigi, an educational robot for children, i
 - the kiosk trusts typed identity
 - event and crisis text is sample text awaiting LLC staff; resources and FAQ answers come from the 2026-27 Peer Mentor training but still need staff review. Major requirements reference: `docs/knowledge/luddy_major_requirements_2026-27.md`
 - the on-robot LLM replies and welcome-back lines and the Amy voice are untested on the Orange Pi
-- phones may not reach the robot on IU Guest (device isolation; students use eduroam); test it or use the robot hotspot (`tools/lima_qr.py --hotspot`)
+- phones may not reach the robot on IU Guest (device isolation; students use eduroam); test it or use the robot hotspot (`tools/lima_qr.py --hotspot`; `web_page.hotspot_on_boot` starts it at boot, off by default)
+- student profiles and flags live in the robot's database; a laptop `gigi lima` is a separate copy (no sync)
 - older LLM prompts are still child-oriented: `interaction/manager.py`, `core/conversation.py`, `core/robot.py`, and `interaction/safety_filter.py`
 
 Do not ship child-oriented behavior as mentor behavior. Escalation, identity, and data-handling changes need explicit team and LLC decisions. Keep crisis responses scripted (never LLM-generated) and keep a human reviewing everything the robot logs.

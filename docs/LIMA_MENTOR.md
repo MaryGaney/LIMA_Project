@@ -83,7 +83,7 @@ The Gigi app (`gigi-app` repository) has a **LIMA** tab:
 3. **Type on my phone** turns on the LIMA web page on the robot (daemon command `lima_web`) and shows a QR code for `http://<robot-ip>:5080/student`. The student scans it on the same Wi-Fi, types their name and pronouns, and LIMA starts the check-in. A second QR code opens the Peer Mentor / staff login.
 4. Admin login and student management stay on the robot's web page; nothing about students is stored in the app.
 
-The page now also starts at every boot (`"web_page": {"start_on_boot": true}` in `mentor_config.json`; `LIMA_WEB_ON_BOOT=0` overrides it), so students can use it without anyone connecting the app first. Printable QR codes come from `python tools/lima_qr.py --address <robot address>` (or `--hotspot` for the robot's own Wi-Fi at 10.42.0.1); see `LIMA_USER_GUIDE.md` for the network trade-offs. The daemon commands are `lima_web`, `lima_web_stop`, and `lima_web_status`; each replies with `{"status": "lima_web", "running", "student_url", "staff_url", "has_admin", ...}`. While it runs, the daemon starts check-ins that students begin on their phones (the web page cannot send its own command while the app holds the daemon's single connection). Create the first admin on the robot with `gigi lima-user add <username> --role admin`, and mentors with `--role mentor`. Known gaps: plain HTTP on the local network, local passwords, and the student page trusts the typed name.
+The page now also starts at every boot (`"web_page": {"start_on_boot": true}` in `mentor_config.json`; `LIMA_WEB_ON_BOOT=0` overrides it), so students can use it without anyone connecting the app first. Set `"hotspot_on_boot": true` there to also start the robot's own Wi-Fi (named after the robot, at 10.42.0.1) at boot; off by default, because it takes the robot off any other Wi-Fi. **Student profiles, check-ins, and flags live in the robot's database (`data/lima/lima.db` on the robot)**, so mentors and staff must log in to the robot's page; a `gigi lima` started on a laptop shows that laptop's separate test data. Printable QR codes come from `python tools/lima_qr.py --address <robot address>` (or `--hotspot` for the robot's own Wi-Fi at 10.42.0.1); see `LIMA_USER_GUIDE.md` for the network trade-offs. The daemon commands are `lima_web`, `lima_web_stop`, and `lima_web_status`; each replies with `{"status": "lima_web", "running", "student_url", "staff_url", "has_admin", ...}`. While it runs, the daemon starts check-ins that students begin on their phones (the web page cannot send its own command while the app holds the daemon's single connection). Create the first admin on the robot with `gigi lima-user add <username> --role admin`, and mentors with `--role mentor`. Known gaps: plain HTTP on the local network, local passwords, and the student page trusts the typed name.
 
 ## Typing instead of talking
 
@@ -113,6 +113,18 @@ Some students need time to think, and a robot that keeps listening or prompts ag
 | `GIGI_PTT_MAX_HOLD` | `120` | Longest single answer, in seconds |
 
 The pedal works with the robot's Whisper/SenseVoice hearing (the default). The virtual robot has no pedal: typed lines always count.
+
+**Check the pedal** on the robot with the robot software stopped (it holds the pedal while running): `sudo systemctl stop gigi-bluetooth.service`, then `sudo PYTHONPATH=src .venv/bin/python -m gigi.perception.push_to_talk`. It lists input devices and prints each press and release. The PCsensor pedal appears as three devices (`FootSwitch`, `FootSwitch Keyboard`, `FootSwitch Mouse`); LIMA listens to all of them.
+
+## Walk-up check-ins (pedal, no app)
+
+While the robot is idle (alive mode), a student holds the pedal and says hi ("Hi LIMA"). LIMA asks their name, then "Are you here for the first time, or for your monthly check-in?", and runs that check-in (`src/gigi/mentor/walk_up.py`, `CheckinRunner` routing in `src/gigi/mentor/checkin.py`). Any speech while the pedal is held counts as the greeting, because speech recognition often mishears "LIMA". If nothing is understood, LIMA says how to start and goes back to idle.
+
+- **Routing:** "first time", "new" -> `first_meeting`; "monthly", "not my first time", "been here before", "check-in" -> `monthly_checkin`; "exam", "test", "study" -> `exam_prep`; "I have a question" -> `resource_finder`; "meet people", "clubs" -> `belonging`. A student can answer both at once ("I'm Sam, here for my monthly check-in"). If the answer is unclear twice, returning students get the monthly check-in and new students the first meeting.
+- **Settings** (`mentor_config.json` -> `walk_up`): `enabled`, `boot_greeting` (said at boot instead of Gigi's children's greeting), `hint`, `question`, `retry`, and optional `routes`.
+- The app and the Virtual Robot Console can start the same flow as `mentor_checkin_walk_up`.
+- While a walk-up (or any check-in) is active, check-ins started from phones wait instead of interrupting it.
+- Known gaps: a check-in started from the Gigi app still stops a walk-up in progress (the daemon replaces the idle activity). The first word or two can be cut off because the recording starts just after the press is noticed, which is why any speech counts.
 
 ## One-on-one check-ins
 
@@ -148,11 +160,11 @@ All resource, event, and crisis wording is in `Assets/mentor/mentor_config.json`
 
 LIMA checks every student reply (`src/gigi/mentor/safety.py`):
 
-- **Urgent** (for example, self-harm or wanting to die): LIMA stops the script, gives the 988 Suicide & Crisis Lifeline and emergency information, says staff are being notified, and flags the check-in as urgent.
-- **Follow-up** (for example, overwhelmed, stopped going to class, eating alone): LIMA acknowledges it, shares a relevant resource, and flags the check-in for the Peer Mentor.
+- **Urgent** (for example, self-harm or wanting to die, including about someone else, "kill themselves", "kms", "unalive", "wish I was dead"): LIMA stops the script, gives the 988 Suicide & Crisis Lifeline and emergency information, says staff are being notified, and flags the check-in as urgent.
+- **Follow-up** (for example, overwhelmed, stopped going to class, eating alone, and low mood in everyday words: depressed, "feel so down", empty, worthless, "hate my life", "not doing well", "nobody cares", struggling): LIMA acknowledges it, shares a relevant resource, and flags the check-in for the Peer Mentor.
 - **Note** (for example, low exam confidence, a question LIMA can't answer): a low-priority flag for mentor follow-up.
 
-This is a keyword screen, not a clinical judgement. It misses indirect language and raises false alarms. **Flags only appear in the web app. Nobody is notified automatically yet**, so an urgent flag waits until someone looks. Sessions need human supervision until a real notification and referral process exists.
+This is a keyword screen, not a clinical judgement. It misses indirect language and raises false alarms. Common exaggerations ("I'm going to die on this exam", "the exam killed me") are deliberately not urgent. The phrase lists need review with LLC staff. **Flags only appear in the web app. Nobody is notified automatically yet**, so an urgent flag waits until someone looks. Sessions need human supervision until a real notification and referral process exists.
 
 ## The web app: Peer Mentors and staff
 

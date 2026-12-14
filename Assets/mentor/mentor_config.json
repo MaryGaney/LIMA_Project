@@ -29,7 +29,16 @@
     {"name": "Olivia"}
   ],
   "_web_page_note": "The LIMA web page (student typing on phones, Peer Mentor/staff login) on port 5080. start_on_boot: the robot turns it on at every start, so nobody has to connect the Gigi app first. Staff can still turn it off from the app's LIMA tab.",
-  "web_page": {"start_on_boot": true},
+  "web_page": {"start_on_boot": true, "hotspot_on_boot": false},
+  "_hotspot_note": "hotspot_on_boot: the robot starts its own Wi-Fi network (name = its Bluetooth name, address 10.42.0.1) at every start, so phones can join it and open the LIMA web page with the QR code from tools/lima_qr.py --hotspot. While it is on, the robot is NOT on any other Wi-Fi (no internet, no SSH over Wi-Fi; Bluetooth still works). Leave false while the robot is on a network phones can reach.",
+  "_walk_up_note": "Walk-up check-ins: while the robot is idle, a student holds the foot pedal and says hi. LIMA asks their name, then whether this is their first time or their monthly check-in, and runs that check-in. routes (optional) override the words that pick each check-in (see mentor/checkin.py WALK_UP_ROUTES).",
+  "walk_up": {
+    "enabled": true,
+    "boot_greeting": "Hi! I'm LIMA, the Luddy LLC's robot peer mentor. To talk with me, hold down the foot pedal and say hi.",
+    "hint": "Hi! To talk with me, hold down the foot pedal while you say hi, then let go.",
+    "question": "Hi {name}! Are you here for the first time, or for your monthly check-in?",
+    "retry": "Sorry, I didn't catch that. You can say first time, or monthly check-in."
+  },
   "_llm_replies_note": "Short conversational replies to what a student shares, from a language model running ON the robot (Ollama), so answers never leave the robot. Only ask steps marked \"react\": true get one (light topics like classes and hobbies, never struggles or requests for help). If the model is not running or is slow, LIMA uses the step's scripted acknowledgement instead.",
   "llm_replies": {
     "enabled": true,

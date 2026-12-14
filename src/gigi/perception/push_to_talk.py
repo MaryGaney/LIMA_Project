@@ -207,3 +207,75 @@ def open_pedal(mode: str = "auto", match: str | None = None) -> Optional[PushToT
     pedal = EvdevPushToTalk(devices)
     print(f"[PushToTalk] Foot pedal ready: {pedal.name}. The microphone is used only while it is held down.")
     return pedal
+
+
+def check_pedal(match: str | None = None, seconds: float = 30.0) -> int:
+    """Command-line pedal check: list input devices, then print pedal presses.
+
+    Run on the robot with the robot software stopped (it holds the pedal while running):
+        sudo systemctl stop gigi-bluetooth.service
+        sudo <venv>/bin/python -m gigi.perception.push_to_talk
+    """
+    try:
+        import evdev
+    except ImportError:
+        print("python-evdev is not installed in this Python. Install it with: pip install 'evdev>=1.6,<2'")
+        return 1
+    print("Input devices:")
+    paths = evdev.list_devices()
+    if not paths:
+        print("  (none visible: run with sudo, or add the user to the 'input' group)")
+    for path in paths:
+        try:
+            print(f"  {path}  {evdev.InputDevice(path).name}")
+        except OSError as e:
+            print(f"  {path}  (cannot open: {e})")
+    devices = find_pedal_devices(match or _match_from_config())
+    if not devices:
+        print("\nNo foot pedal found. If it is listed above under another name, run again with\n"
+              "  --match \"<part of its name>\"  (or the /dev/input/eventN path).")
+        return 1
+    try:
+        pedal = EvdevPushToTalk(devices)
+    except OSError as e:
+        print(f"Could not open the pedal ({e}). Is the robot software still running? Stop it first.")
+        return 1
+    print(f"\nListening to: {', '.join(d.path for d in devices)} ({pedal.name})")
+    print(f"Press and hold the pedal, then let go. Stops after {seconds:.0f} s (Ctrl+C to stop sooner).")
+    end = time.time() + seconds
+    presses = 0
+    try:
+        while time.time() < end and pedal.available:
+            if pedal.wait_for(True, timeout=end - time.time()):
+                down = time.time()
+                presses += 1
+                print("  down", flush=True)
+                pedal.wait_for(False, timeout=max(0.0, end - time.time()) + 60)
+                held = time.time() - down
+                print(f"  up   (held {held:.1f} s)", flush=True)
+                if held < 0.05:
+                    print("  ^ released instantly: the pedal is set to a macro or text string, not one key.")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        pedal.close()
+    print("OK: the pedal works." if presses else "No presses seen. Try --match with another device from the list.")
+    return 0 if presses else 1
+
+
+def _match_from_config() -> str | None:
+    try:
+        from gigi.core.config import PUSH_TO_TALK_DEVICE
+    except Exception:
+        return None
+    return PUSH_TO_TALK_DEVICE or None
+
+
+if __name__ == "__main__":
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Check the push-to-talk foot pedal (Linux, robot software stopped).")
+    ap.add_argument("--match", help="Part of the pedal's device name, or its /dev/input/eventN path")
+    ap.add_argument("--seconds", type=float, default=30.0, help="How long to listen")
+    a = ap.parse_args()
+    sys.exit(check_pedal(a.match, a.seconds))

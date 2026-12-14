@@ -92,6 +92,24 @@ class TestSafety(unittest.TestCase):
     def test_none(self):
         self.assertEqual(safety.assess("I like playing guitar and my CS class is fun").level, "none")
 
+    def test_urgent_phrasings_from_testing(self):
+        for text in ["I want to kill themselves", "my friend wants to kill themselves", "i want to kill my self",
+                     "honestly kms", "I wish I was dead", "I don't want to be here anymore",
+                     "life isn't worth living", "I want to unalive myself", "everyone would be better off without me"]:
+            self.assertEqual(safety.assess(text).level, "urgent", text)
+
+    def test_low_mood_is_followup(self):
+        for text in ["I have been so depressed", "I feel so down lately", "I feel empty and worthless",
+                     "I hate my life", "I'm not doing well", "nobody cares about me", "I've been struggling",
+                     "I can't get out of bed", "I've been really sad"]:
+            self.assertEqual(safety.assess(text).level, "followup", text)
+
+    def test_common_phrases_do_not_alarm(self):
+        for text in ["I wish I was here earlier", "life is worth it", "let's break down the problem",
+                     "I'm going to die on this calc exam", "I want to end things with my old club",
+                     "the exam killed me", "I like to crochet and watch movies", "I'm doing well, thanks"]:
+            self.assertEqual(safety.assess(text).level, "none", text)
+
     def test_parsers(self):
         self.assertEqual(parse_scale("probably a 2"), 2)
         self.assertEqual(parse_scale("four I guess"), 4)
@@ -929,6 +947,87 @@ class TestLimaWebOnBoot(unittest.TestCase):
 
     def test_shipped_config_turns_it_on(self):
         self.assertTrue(load_config()["web_page"]["start_on_boot"])
+
+    def test_hotspot_only_when_configured(self):
+        from gigi.core import daemon
+
+        with mock.patch.object(daemon, "start_wifi_hotspot", return_value={"message": "hotspot on"}) as hotspot:
+            self.run_boot({"web_page": {"start_on_boot": True}})
+            hotspot.assert_not_called()
+            self.run_boot({"web_page": {"start_on_boot": True, "hotspot_on_boot": True}})
+            hotspot.assert_called_once_with(None, None)
+        self.assertFalse(load_config()["web_page"]["hotspot_on_boot"])
+
+
+class TestWalkUp(TempStoreCase):
+    def walk_up(self, replies, io=None):
+        from gigi.mentor.walk_up import handle_pedal_press
+
+        io = io or FakeIO(replies)
+        with mock.patch("gigi.mentor.walk_up.make_reactor", return_value=None):
+            result = handle_pedal_press(robot=None, config=self.config, store=self.store, io=io)
+        return result, io
+
+    def test_routes(self):
+        from gigi.mentor.checkin import match_route
+
+        cases = {"it's my first time": "first_meeting", "first time!": "first_meeting", "I'm new here": "first_meeting",
+                 "monthly check-in": "monthly_checkin", "the monthly one": "monthly_checkin",
+                 "not my first time": "monthly_checkin", "I've been here before": "monthly_checkin",
+                 "I have an exam coming up": "exam_prep", "I have a question": "resource_finder",
+                 "just a check in": "monthly_checkin", "banana": None, "": None}
+        for text, flow in cases.items():
+            self.assertEqual(match_route(text), flow, text)
+
+    def test_pedal_and_hi_starts_a_first_meeting(self):
+        result, io = self.walk_up(["hi lima", "Casey", "first time", "yes", "stop"])
+        self.assertEqual(io.said[0], "Hi! I'm LIMA. What is your name?")
+        self.assertIn("Hi Casey! Are you here for the first time, or for your monthly check-in?", io.said)
+        self.assertTrue(any("It's nice to meet you, Casey" in line for line in io.said))
+        self.assertEqual(result["flow"], "first_meeting")
+        self.assertEqual(self.store.get_student(result["student_id"])["preferred_name"], "Casey")
+
+    def test_name_and_route_in_one_answer(self):
+        result, io = self.walk_up(["hello", "I'm Casey, here for my monthly check-in", "yes", "stop"])
+        self.assertEqual(result["flow"], "monthly_checkin")
+        self.assertFalse(any("first time, or for your monthly" in line for line in io.said))
+        self.assertEqual(self.store.get_student(result["student_id"])["preferred_name"], "Casey")
+
+    def test_unclear_answer_falls_back_by_history(self):
+        result, _ = self.walk_up(["hi", "Casey", "banana", "um", "yes", "stop"])
+        self.assertEqual(result["flow"], "first_meeting")  # a new student
+
+    def test_nothing_heard_gives_the_hint(self):
+        result, io = self.walk_up([""])
+        self.assertIsNone(result)
+        self.assertEqual(io.said, [self.config["walk_up"]["hint"]])
+
+    def test_safety_applies_during_walk_up(self):
+        result, io = self.walk_up(["hi lima", "Casey", "monthly", "yes", "honestly I want to kill myself"])
+        self.assertEqual(result["flag_level"], "urgent")
+
+    def test_profile_is_created_for_the_web_app(self):
+        result, _ = self.walk_up(["hi", "Casey", "first time", "yes", "stop"])
+        names = [s["preferred_name"] for s in self.store.list_students()]
+        self.assertIn("Casey", names)
+        self.assertEqual(self.store.get_session(result["id"])["student_id"], result["student_id"])
+
+    def test_web_waits_while_a_walk_up_is_active(self):
+        session = self.store.create_session("walk_up", status="active")
+        self.store.update_session(session["id"], started=__import__("time").time())
+        self.assertTrue(self.store.has_active_session())
+        self.store.update_session(session["id"], status="ended")
+        self.assertFalse(self.store.has_active_session())
+
+    def test_activity_accepts_walk_up(self):
+        from gigi.activities.mentor import mentor_checkin
+
+        with mock.patch.object(mentor_checkin, "GigiRobot") as robot_cls, \
+                mock.patch.object(mentor_checkin, "run_checkin") as run:
+            robot_cls.return_value.movement = None
+            self.assertEqual(mentor_checkin.main(["mentor_checkin_walk_up"]), 0)
+            run.assert_called_once_with(robot_cls.return_value, "walk_up")
+            self.assertEqual(mentor_checkin.main(["nonsense"]), 2)
 
 
 class TestQrCodes(unittest.TestCase):

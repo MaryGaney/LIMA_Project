@@ -620,6 +620,11 @@ def _lima_web_on_boot(delay: float = 5.0) -> dict[str, Any] | None:
     if not settings.get("start_on_boot"):
         return None
     time.sleep(delay)
+    if settings.get("hotspot_on_boot"):
+        # Phones join the robot's own Wi-Fi (fixed address 10.42.0.1). This takes the
+        # robot off any other Wi-Fi network until the hotspot is stopped.
+        hotspot = start_wifi_hotspot(settings.get("hotspot_ssid") or None, None)
+        print(f"[Daemon] LIMA hotspot at boot: {hotspot.get('message', hotspot)}")
     status = _lima_web().start(_robot_ip())
     print(f"[Daemon] {status['message']}")
     return status
@@ -639,7 +644,8 @@ def _mentor_checkins() -> list[dict[str, str]]:
     """
     try:
         from gigi.mentor.content import list_flows
-        return [{"name": f"mentor_checkin_{f['id']}", "title": f["title"]} for f in list_flows()]
+        walk_up = {"name": "mentor_checkin_walk_up", "title": "Walk-up: LIMA asks (first time or monthly)"}
+        return [walk_up] + [{"name": f"mentor_checkin_{f['id']}", "title": f["title"]} for f in list_flows()]
     except Exception as e:
         print(f"[Daemon] Could not list LIMA check-ins: {e}")
         return []

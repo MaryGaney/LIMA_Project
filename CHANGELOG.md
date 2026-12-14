@@ -4,6 +4,57 @@ Record every change under **Unreleased**: what changed, why, files touched, how 
 
 ## Unreleased
 
+### Added: walk-up check-ins with the pedal, wider safety triage, hotspot at boot (2026-12-14)
+
+**Why:** robot testing showed four problems:
+- Saying "to kill themselves" and low-mood words was not flagged.
+- Check-ins could only be started from the laptop or a phone.
+- Phones could not reach the student page without the robot's own Wi-Fi.
+- Student profiles did not show up in the web app being checked. That copy ran on the laptop, which has its own database.
+
+**What:**
+- Safety (`mentor/safety.py`):
+  - Urgent now covers "kill/hurt/cut/end" + myself/themselves/my self (speech-to-text spellings), "kms", "kys", "unalive", "wish I was dead", "don't want to be here anymore", "life isn't worth living", "better off without me", "take my life", and harm to others.
+  - Follow-up now covers everyday low mood: "feel so down/sad/empty/numb", "worthless", "hate my life", "not doing well", "nobody cares", "struggling", "can't get out of bed", "stressed out", and "mental breakdown".
+  - Common exaggerations stay unflagged ("going to die on this exam", "the exam killed me", "life is worth it", "break down the problem").
+- Walk-up check-ins (`mentor/walk_up.py`, new; `mentor/checkin.py` `walk_up_flow`, `match_route`, `CheckinRunner._route`):
+  - In alive mode (`activities/alive_mode/alive_mode.py`), a pedal press plus any speech starts a session.
+  - LIMA asks the student's name, then "first time or monthly check-in?", and switches to that check-in. The session's `flow` is updated (`store.update_session` now accepts `flow`).
+  - Names are cut at "and/I'm/here" ("I'm Sam, here for my monthly check-in"), and the route can come from the same answer.
+  - Alive mode's boot greeting becomes LIMA's (`walk_up.boot_greeting`) instead of Gigi's children's greeting.
+  - The check-in runner moved into `mentor/walk_up.py` (`run_checkin`). It is used by `activities/mentor/mentor_checkin.py`, which now also accepts `walk_up`.
+  - The daemon and the Virtual Robot Console list `mentor_checkin_walk_up`.
+  - Phone-started check-ins wait while any session is active (`MentorStore.has_active_session`, `mentor/web_service.py`).
+- Hotspot at boot: `web_page.hotspot_on_boot` (default false) starts the robot's Wi-Fi before the web page (`core/daemon.py` `_lima_web_on_boot`).
+- Config: `mentor_config.json` gains `walk_up` and `hotspot_on_boot`.
+- Docs: `docs/LIMA_USER_GUIDE.md` and `docs/LIMA_MENTOR.md`. Profiles live on the robot, so staff use the robot's page. Both docs also cover walk-up starts, the hotspot, and the pedal check. `CLAUDE.md` is updated too.
+
+**Validation:** 165 unit tests pass. New tests cover:
+- safety phrases, including ones that must not alarm
+- routing answers
+- walk-up sessions: first meeting, name and route in one answer, unclear-answer fallback, nothing heard, safety during walk-up, a profile created for the web app
+- the web watcher waiting for an active session
+- the activity accepting `walk_up`
+- the boot hotspot on and off
+
+Not run in the virtual console or on the robot. The alive-mode pedal loop and the boot hotspot are untested on hardware.
+
+**Known gaps:**
+- A check-in started from the Gigi app still stops a walk-up in progress.
+- The first word after the press can be clipped, which is why any speech counts.
+- With the hotspot on, the robot is off other Wi-Fi.
+- No sync between a laptop web app and the robot.
+- The phrase lists need LLC review.
+- Nobody is notified of urgent flags automatically.
+
+### Added: pedal check command (2026-12-14)
+
+**Why:** a one-off evdev snippet on the robot printed nothing. The likely causes are that the running robot software holds the pedal, or that the snippet only read the first of the pedal's input devices.
+
+**What:** `python -m gigi.perception.push_to_talk [--match NAME] [--seconds N]` (`src/gigi/perception/push_to_talk.py`, `check_pedal`). It lists all input devices, then listens to every matching pedal device the same way the robot does and prints down/up with hold time. It also flags pedals set to a macro (instant release).
+
+**Validation:** lint, plus a run on Windows (reports that evdev is missing, as expected). Not yet run on the robot.
+
 ### Changed: 1.3x voice, real spelling in captions, natural profile mentions, returning students (2026-12-09)
 
 **Why:** a virtual monthly check-in still sounded off. The console showed "hobbeez" instead of "hobbies". The greeting said "Last time you told me you enjoy stuff". The script pasted whole saved sentences into questions ("Last time you mentioned I'm in intro to computers, programming, c201? ...", "Have you had any time for I like to crochet, ...?"). Returning students also heard "It's nice to meet you" in the first-meeting check-in.

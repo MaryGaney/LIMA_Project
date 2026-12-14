@@ -23,7 +23,7 @@ Source text for the LIMA how-to document and poster. Replace everything in `[bra
 Ask me about study tips, campus resources, and Luddy and LLC events, or do your monthly check-in.
 
 **Two ways to talk**
-- **Talk out loud:** hold down the foot pedal while you speak and let go when you're done. I'll wait while you think.
+- **Talk out loud:** hold down the foot pedal and say **"Hi LIMA"**, then let go. I'll ask your name and whether it's your first time or your monthly check-in. Hold the pedal whenever you talk; I'll wait while you think.
 - **Type on your phone:** scan the code, type your name, and chat. You can mute my voice.
 
 `[LIMA page QR code]`
@@ -48,7 +48,7 @@ If you're in crisis, call or text **988**, or call **911** in an emergency. For 
 For personal topics, or anything without an easy answer, LIMA points you to your Peer Mentor or LLC staff. LIMA does not give medical or counseling advice.
 
 ### Starting a conversation
-At the robot, ask the Peer Mentor or staff member there to start LIMA, or scan the QR code next to it.
+Walk up to the robot, hold down the foot pedal, and say **"Hi LIMA"**. You can also scan the QR code next to it to type on your phone, or ask a Peer Mentor to start LIMA for you.
 
 **To type on your phone**
 1. Connect to `[Wi-Fi network]`.
@@ -58,7 +58,8 @@ At the robot, ask the Peer Mentor or staff member there to start LIMA, or scan t
 5. Tap **Start check-in**.
 
 **To talk out loud**
-- LIMA asks "What is your name?"
+- Hold the foot pedal down, say "Hi LIMA", and let go.
+- LIMA asks "What is your name?", then "Are you here for the first time, or for your monthly check-in?" (you can also say you have an exam coming up or a question).
 - Hold the foot pedal down while you answer, and let go when you're done.
 - LIMA only listens while the pedal is down. It waits quietly while you think and doesn't rush you.
 
@@ -82,6 +83,8 @@ If you say something that sounds serious, LIMA gives you resources and flags the
 ## For Peer Mentors
 
 ### Starting LIMA for a student
+Students can start LIMA themselves: hold the foot pedal and say "Hi LIMA" while the robot is idle. To start a specific check-in for them instead:
+
 1. On a laptop, open `[Gigi app address]` in Chrome and connect to the robot (see "Connecting to the robot" below).
 2. Open the **LIMA** tab and click **I want to talk with LIMA**.
 3. Pick the check-in. The monthly check-in is the default.
@@ -98,7 +101,9 @@ If you say something that sounds serious, LIMA gives you resources and flags the
 5. Optionally add a follow-up note. Don't quote the student.
 6. Click **Save to profile & delete transcript**. The conversation is deleted from the robot; the date, flag, and your note are kept.
 
-You see your assigned students and students who have no mentor yet.
+You see your assigned students and students who have no mentor yet. A student's profile appears on the **Students** page as soon as they tell LIMA their name; the facts LIMA suggests (classes, hobbies) are only added after you approve them.
+
+**Use the robot's page, not a copy on a laptop.** Check-ins, profiles, and flags are stored on the robot. Log in through the QR code or the address in the LIMA tab (`http://<robot address>:5080/login`). A LIMA web app started on a laptop (`gigi lima`) has its own, separate test data.
 
 ### What the flags mean
 | Flag | Example | What to do |
@@ -114,7 +119,7 @@ You see your assigned students and students who have no mentor yet.
 ## For LLC staff
 
 ### Starting LIMA each day
-1. Turn the robot on. After about a minute, its face appears on the screen. Bluetooth and the LIMA web page start by themselves; students can scan the QR code right away.
+1. Turn the robot on. After about a minute, its face appears on the screen and LIMA says how to start (hold the pedal and say hi). Bluetooth, the LIMA web page, and the pedal start by themselves; students can walk up or scan the QR code right away.
 2. Check that the QR code works: scan it with your phone on `[Wi-Fi network]`. If the page opens, you're done.
 3. If the page doesn't open, the robot is probably off Wi-Fi or has a new address:
    1. On a laptop, open `[Gigi app address]` in Chrome and connect (see below).
@@ -163,8 +168,10 @@ You see your assigned students and students who have no mentor yet.
 - **The web page starts at boot** (`web_page.start_on_boot` in `Assets/mentor/mentor_config.json`). The Bluetooth service also starts at boot (`gigi-bluetooth.service`), so the Gigi app is only needed for Wi-Fi changes, check-ins started from the app, and turning the page off.
 - **Making the QR codes:** after the robot joins the network, read its address in the Gigi app's LIMA tab, then run `python tools/lima_qr.py --address <robot address>`. Print `data/lima_qr/sheet.html`.
 - **Test IU Guest before printing anything.** Students' phones normally use **eduroam**, not IU Guest. A phone on eduroam probably can't reach a robot on IU Guest, and guest networks often block devices from reaching each other at all. The robot's address on IU Guest can also change after a restart. Test with the robot and a phone both on IU Guest, then a phone on eduroam, and ask UITS whether a fixed address is possible.
-- **If IU Guest doesn't work, use the robot's own hotspot.** It always uses `10.42.0.1`, so the codes never change. Run `python tools/lima_qr.py --hotspot` to get a "join LIMA's Wi-Fi" code plus the page codes. Trade-offs:
+- **If IU Guest doesn't work, use the robot's own hotspot.** It always uses `10.42.0.1`, so the codes never change. To start it at every boot, set `"hotspot_on_boot": true` under `web_page` in `Assets/mentor/mentor_config.json` (it is off by default), or start it from the Gigi app's Console tab. Run `python tools/lima_qr.py --hotspot` to get a "join LIMA's Wi-Fi" code plus the page codes. Trade-offs:
   - phones have no internet while joined to the hotspot
   - the robot can't be on another Wi-Fi network at the same time
   - the hotspot password ends up on the poster
   - the hotspot failed to start on gigi-198 once before, so test it first
+  - SSH over Wi-Fi stops working while it is on; use Bluetooth (`tools/bt_ssh.py`) or join the hotspot from the laptop (`ssh orangepi@10.42.0.1`)
+- **Walk-up starts** (`walk_up` in `mentor_config.json`): while the robot is idle, holding the pedal and saying anything starts a check-in. Turn it off with `"enabled": false`. Check the pedal with `sudo PYTHONPATH=src .venv/bin/python -m gigi.perception.push_to_talk` (stop `gigi-bluetooth.service` first).
