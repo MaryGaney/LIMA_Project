@@ -6,19 +6,18 @@
 [![Hardware: Orange Pi 5 Pro](https://img.shields.io/badge/Hardware-Orange_Pi_5_Pro-orange.svg)](http://www.orangepi.org/)
 [![Forked from: Gigi](https://img.shields.io/badge/Forked_from-gogordon--iu%2Fgigi-6f42c1.svg)](https://github.com/gogordon-iu/gigi)
 
+<p align="center">
+  <a href="https://photos.app.goo.gl/LfP2pTgbHx5v3t8e9"><img src="docs/images/lima_demo_thumbnail.png" alt="LIMA, a purple robot with an aqua-on-navy face. Click to watch the demo video." width="320"></a>
+  <br>
+  <a href="https://photos.app.goo.gl/LfP2pTgbHx5v3t8e9"><b>▶ Watch the LIMA demo video</b></a> (12 minutes, Google Photos)<br>
+  A check-in by voice with the foot pedal, the safety triage, and the Peer Mentor and staff review page.
+</p>
+
 **LIMA** is a robot peer mentor for first-year students in the **Luddy Living Learning Center (LLC)** at Indiana University. It was built for INFO-I 440 design research in fall 2026. LIMA handles low-risk, information-type support: study strategies, campus resources, Luddy and LLC events, and the routine monthly one-on-one check-ins that take up much of Peer Mentors' time. Anything emotional or without an easy answer goes to a human Peer Mentor or LLC staff member.
 
 LIMA is a **fork of [Gigi](https://github.com/gogordon-iu/gigi)**, an open-source social robot platform for children's education developed at Indiana University. The robot hardware, face and speech engine, hearing, motor control, Bluetooth daemon, and virtual robot come from Gigi. This fork adds the peer-mentor features (`src/gigi/mentor/`) and removes Gigi's children's activities. The Python package is still named `gigi`. See [Relationship to Gigi](#relationship-to-gigi).
 
 > **Prototype.** LIMA is not ready for real students yet: urgent flags notify nobody automatically, logins use local passwords instead of IU credentials, and event and crisis wording still needs LLC review. See [Status and known gaps](#status-and-known-gaps).
-
----
-
-## Demo
-
-[![LIMA demo video: the robot with its aqua-on-navy face](docs/images/lima_demo_thumbnail.png)](https://github.com/MaryGaney/LIMA_Project/releases/download/demo-2026-12/Lima_Demo.mp4)
-
-**[Watch the demo (12 minutes)](https://github.com/MaryGaney/LIMA_Project/releases/download/demo-2026-12/Lima_Demo.mp4)**: a check-in by voice with the foot pedal, the safety triage, and the Peer Mentor and staff review page.
 
 ---
 
