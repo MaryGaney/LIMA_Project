@@ -205,37 +205,6 @@ class CheckinRunner:
 
         return re.sub(r"\{([\w.]+)\}", sub, text)
 
-    def mention(self, field: str) -> str:
-        """A profile note as a short phrase for a line like "Have you had time for {profile.hobbies}?".
-
-        Notes are the student's own sentences ("I like to crochet, I'm not sure where to
-        find club information..."), so they are never pasted in whole: the on-robot model
-        shortens them ("crochet and watching movies"), or only short notes are used. An
-        empty result makes "if_profile" steps skip (the "unless_profile" version runs)."""
-        if field not in self._mentions:
-            items = ((self.student or {}).get("profile") or {}).get(field)
-            phrase = None
-            if items and self.reactor is not None and hasattr(self.reactor, "mention"):
-                phrase = self.reactor.mention(field.replace("_", " "), join_list(items))
-            self._mentions[field] = phrase or join_list(_short_notes(items)[:3])
-        return self._mentions[field]
-
-    def returning(self) -> bool:
-        """Has this student finished a check-in with LIMA before?"""
-        student = self.student or {}
-        return bool(student.get("last_seen") or student.get("profile"))
-
-    def applies(self, step: dict[str, Any]) -> bool:
-        """Step conditions: "if_profile"/"unless_profile" (a usable profile note exists)
-        and "if_returning" (true: only returning students; false: only new ones)."""
-        if step.get("if_profile") and not self.mention(step["if_profile"]):
-            return False
-        if step.get("unless_profile") and self.mention(step["unless_profile"]):
-            return False
-        if "if_returning" in step and bool(step["if_returning"]) != self.returning():
-            return False
-        return True
-
     def _mood(self, mood: str, now: bool = True) -> None:
         """Show a facial expression, if the robot has a face (see mentor/emotion.py)."""
         set_mood = getattr(self.io, "set_mood", None)
@@ -259,8 +228,7 @@ class CheckinRunner:
         self.store.add_message(session["id"], "robot", text)
         # The face changes when the line starts playing, so "thinking" covers speech synthesis.
         self._mood(emotion.mood_for_line(text, self.feeling), now=False)
-        spoken = text if self._io_pronounces else pronounce(text, self._pronunciations)
-        self.io.say(spoken, muted=bool(session.get("muted")))
+        self.io.say(text, muted=bool(session.get("muted")))
 
     def get_reply(self) -> str | None:
         """Next student reply (typed or spoken). Returns None for skip; raises EndSession for stop."""

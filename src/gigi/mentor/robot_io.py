@@ -27,6 +27,7 @@ class GigiRobotIO:
     def __init__(self, robot):
         self.robot = robot
         robot.logger = NullInteractionLogger()
+        self._original_rate = load_voice_settings()["rate"]
         self._next_blink = time.time() + random.uniform(2.0, 4.0)
 
     # ------------------------------------------------------------------
@@ -74,15 +75,6 @@ class GigiRobotIO:
     # ------------------------------------------------------------------
     # Talking and listening
     # ------------------------------------------------------------------
-    def set_pronouncer(self, pronounce) -> None:
-        """Respell words for the voice only (e.g. "hobbies" -> "hobbeez").
-
-        The speech engine applies it just before synthesis, so captions, the virtual
-        console and transcripts keep the real spelling."""
-        speech = getattr(self.robot, "speech", None)
-        if speech is not None:
-            speech.pronounce = pronounce
-
     def say(self, text: str, muted: bool = False) -> None:
         if muted:
             # Text-only mode for students who prefer no voice: the line shows in the web app,
@@ -114,9 +106,8 @@ class GigiRobotIO:
         return texts[-1] if texts else ""
 
     def restore(self) -> None:
-        """Put the face back to neutral and remove cached audio of this session.
-
-        Voice settings are developer-only and never changed here."""
+        """Put the robot's default speaking rate and face back and remove cached audio of this session."""
+        save_voice_settings({"rate": self._original_rate})
         self.set_mood("neutral")
         speech = getattr(self.robot, "speech", None)
         records = getattr(speech, "recorded_audio", None)
