@@ -4,6 +4,30 @@ Record every change under **Unreleased**: what changed, why, files touched, how 
 
 ## Unreleased
 
+### Changed: README and project policies describe LIMA as a fork of Gigi (2026-12-16)
+
+**Why:** the README still described Gigi (children's activities, outdated paths and test counts, the upstream clone URL), and the contributing, conduct, and security files pointed to the upstream maintainers' contact.
+
+**What:**
+- `README.md`: rewritten for LIMA. It covers:
+  - features, design principles, status and known gaps
+  - a laptop quick start, running on the robot, and an updated architecture and layout
+  - the CLI, the companion app's LIMA tab, and a documentation index
+  - a "Relationship to Gigi" section
+  - a demo video section with a robot-only thumbnail (`docs/images/lima_demo_thumbnail.png`), linking to a GitHub release asset (`demo-2026-12/Lima_Demo.mp4`)
+
+  Still-relevant Gigi sections were kept and corrected: hardware abstraction, the virtual robot, Git LFS, the calibration lockout, and tests.
+- `NOTICE` (new): Apache-2.0 attribution for the fork. `LICENSE` stays the unmodified Apache text, so GitHub still detects it.
+- `CONTRIBUTING.md`: what goes to this fork and what goes upstream, the LIMA rules from `CLAUDE.md`, and current test and lint commands.
+- `CODE_OF_CONDUCT.md`, `SECURITY.md`: LIMA reports go to the LIMA maintainers, and platform issues go upstream. `SECURITY.md` lists the known limitations.
+- `.gitignore`: `*.mp4` and `*.mov`. The 1.8 GB demo video exceeds GitHub's 100 MB file limit.
+
+**Validation:** doc-only. Every path and command named in the README was checked against the repository.
+
+**Known gaps:**
+- The demo link works only once the release `demo-2026-12` is created with the video attached.
+- `pyproject.toml` still describes the package as a children's robot platform.
+
 ### Added: walk-up check-ins with the pedal, wider safety triage, hotspot at boot (2026-12-14)
 
 **Why:** robot testing showed four problems:

@@ -1,31 +1,36 @@
 # Security Policy
 
-## Supported Versions
+LIMA is a fork of the [Gigi social robot platform](https://github.com/gogordon-iu/gigi) and handles information about real students (FERPA applies). We take security, student privacy, and the physical safety of the robot seriously.
 
-Security updates and critical patches are actively provided for the following versions:
+## What is supported
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.2.x   | :white_check_mark: |
-| < 0.2.0 | :x:                |
+LIMA is a research prototype (INFO-I 440, fall 2026). Only the latest code on `main` is maintained; there are no versioned security releases.
 
----
+## Known limitations (no need to report)
 
-## Reporting a Vulnerability
+These are documented and must be resolved before LIMA is used with real students:
 
-We take the security and physical safety of social robotics systems very seriously. If you discover a security vulnerability, credential leak, or physical safety issue (e.g. servo range runaway, unverified execution vulnerability):
+- The web page uses plain HTTP on the local network, with local passwords instead of IU login.
+- The student web page trusts the name a student types.
+- Urgent flags notify nobody automatically.
 
-1. **Do NOT open a public GitHub issue.**
-2. Send an email with details and reproduction steps to the core maintainers:
-   - **Email**: `gogordon@iu.edu`
-   - **Subject**: `[SECURITY VULNERABILITY] Gigi Robot Platform`
-3. Include the following details:
-   - Type of issue (e.g., buffer overflow, authentication bypass, command injection, motor runaway)
-   - Affected components and versions
-   - Step-by-step instructions to reproduce
-   - Potential impact on physical robot hardware or user safety
+## Reporting a problem
 
-### Response Timeline
-- We will acknowledge receipt of your vulnerability report within **48 hours**.
-- We will provide a status update or fix within **7 business days**.
-- Once patched, a security release will be published and credit will be given to the reporter (if desired).
+Please report anything else, for example:
+- a way to read or change student notes without logging in
+- a credential or student data committed to the repository
+- the robot giving harmful advice
+- a motor moving without calibration
+
+Use the right channel:
+
+1. **Don't open a public GitHub issue**, and don't include real student information in your report.
+2. **LIMA-specific problems** (the mentor features, the LIMA web app, check-ins, student data): report them privately to the LIMA maintainers. Use GitHub's private vulnerability reporting on this repository (**Security** tab, **Report a vulnerability**), or contact the repository owner, [MaryGaney](https://github.com/MaryGaney).
+3. **Gigi platform problems** (the Bluetooth daemon, robot image, motors, hearing): report them upstream under [Gigi's security policy](https://github.com/gogordon-iu/gigi/blob/main/SECURITY.md).
+4. Include:
+   - what kind of issue it is
+   - the affected files or features
+   - how to reproduce it
+   - its possible impact on students' data or safety
+
+We will acknowledge reports as quickly as we can during the semester and tell you what we plan to do about them.

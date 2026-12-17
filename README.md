@@ -1,393 +1,338 @@
-# Gigi: Open-Source Social Robot Platform
+# LIMA: a Robot Peer Mentor for the Luddy LLC
 
-[![CI](https://github.com/gogordon-iu/gigi/actions/workflows/ci.yml/badge.svg)](https://github.com/gogordon-iu/gigi/actions/workflows/ci.yml)
+[![CI](https://github.com/MaryGaney/LIMA_Project/actions/workflows/ci.yml/badge.svg)](https://github.com/MaryGaney/LIMA_Project/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10+-brightgreen.svg)](https://www.python.org/)
 [![Hardware: Orange Pi 5 Pro](https://img.shields.io/badge/Hardware-Orange_Pi_5_Pro-orange.svg)](http://www.orangepi.org/)
-[![Platform: Linux / Windows / macOS](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey.svg)]()
-[![Git LFS](https://img.shields.io/badge/Git%20LFS-Enabled-blueviolet.svg)](https://git-lfs.github.com)
-[![Mobile App](https://img.shields.io/badge/Mobile%20App-gigi--app-61DAFB.svg)](https://github.com/gogordon-iu/gigi-app)
+[![Forked from: Gigi](https://img.shields.io/badge/Forked_from-gogordon--iu%2Fgigi-6f42c1.svg)](https://github.com/gogordon-iu/gigi)
 
-**Gigi** is an open-source, expressive desktop social robot platform designed for Human-Robot Interaction (HRI), educational tutoring, developmental cognitive studies, and autonomous social presence. 
+**LIMA** is a robot peer mentor for first-year students in the **Luddy Living Learning Center (LLC)** at Indiana University. It was built for INFO-I 440 design research in fall 2026. LIMA handles low-risk, information-type support: study strategies, campus resources, Luddy and LLC events, and the routine monthly one-on-one check-ins that take up much of Peer Mentors' time. Anything emotional or without an easy answer goes to a human Peer Mentor or LLC staff member.
 
-Powered by an onboard **Orange Pi 5 Pro** (Rockchip RK3588S SoC with 8-core CPU and 6 TOPS NPU) and a high-resolution portrait display, Gigi features animated facial expressions, viseme-accurate lip synchrony, multiaxis servo body gestures, real-time computer vision with gaze tracking, acoustic speaker identification, and adaptive LLM-driven pedagogical interactions.
+LIMA is a **fork of [Gigi](https://github.com/gogordon-iu/gigi)**, an open-source social robot platform for children's education developed at Indiana University. The robot hardware, face and speech engine, hearing, motor control, Bluetooth daemon, and virtual robot come from Gigi. This fork adds the peer-mentor features (`src/gigi/mentor/`) and removes Gigi's children's activities. The Python package is still named `gigi`. See [Relationship to Gigi](#relationship-to-gigi).
+
+> **Prototype.** LIMA is not ready for real students yet: urgent flags notify nobody automatically, logins use local passwords instead of IU credentials, and event and crisis wording still needs LLC review. See [Status and known gaps](#status-and-known-gaps).
+
+---
+
+## Demo
+
+[![LIMA demo video: the robot with its aqua-on-navy face](docs/images/lima_demo_thumbnail.png)](https://github.com/MaryGaney/LIMA_Project/releases/download/demo-2026-12/Lima_Demo.mp4)
+
+**[Watch the demo (12 minutes)](https://github.com/MaryGaney/LIMA_Project/releases/download/demo-2026-12/Lima_Demo.mp4)**: a check-in by voice with the foot pedal, the safety triage, and the Peer Mentor and staff review page.
 
 ---
 
 ## Table of Contents
 
-1. [System Architecture Overview](#system-architecture-overview)
-2. [Repository & Package Layout](#repository--package-layout)
-3. [Subsystem Deep Dive](#subsystem-deep-dive)
-4. [Hardware Abstraction & Simulation](#hardware-abstraction--simulation)
-5. [Getting Started (Local Workstation)](#getting-started-local-workstation)
-6. [Git LFS Setup for Neural Weights](#git-lfs-setup-for-neural-weights)
-7. [Motor Calibration & Physical Safety Lockout](#motor-calibration--physical-safety-lockout)
-8. [Interactive Live Demonstration](#interactive-live-demonstration)
-9. [Running Subsystem Tests](#running-subsystem-tests)
-10. [CLI Usage Guide](#cli-usage-guide)
-11. [Deploying to Physical Robot (Orange Pi 5 Pro)](#deploying-to-physical-robot-orange-pi-5-pro)
-12. [Mobile & Web Companion App](#mobile--web-companion-app)
-13. [Community, Contributing & Security](#community-contributing--security)
-14. [Historical Code Archive](#historical-code-archive)
-15. [License & Citation](#license--citation)
+1. [What LIMA does](#what-lima-does)
+2. [Design principles](#design-principles)
+3. [Status and known gaps](#status-and-known-gaps)
+4. [Quick start on a laptop](#quick-start-on-a-laptop)
+5. [Running LIMA on the robot](#running-lima-on-the-robot)
+6. [System architecture](#system-architecture)
+7. [Repository layout](#repository-layout)
+8. [Subsystems](#subsystems)
+9. [Hardware abstraction and the virtual robot](#hardware-abstraction-and-the-virtual-robot)
+10. [Git LFS for model files](#git-lfs-for-model-files)
+11. [Motor calibration and the safety lockout](#motor-calibration-and-the-safety-lockout)
+12. [Tests](#tests)
+13. [CLI reference](#cli-reference)
+14. [Companion app](#companion-app)
+15. [Documentation](#documentation)
+16. [Relationship to Gigi](#relationship-to-gigi)
+17. [Contributing, conduct, and security](#contributing-conduct-and-security)
+18. [License](#license)
 
 ---
 
-## System Architecture Overview
+## What LIMA does
 
-Gigi's software stack is organized into clean, modular layers following clean architecture principles:
+- **Monthly one-on-one check-ins.** Five scripted check-ins (`Assets/mentor/checkins/`):
+  - `first_meeting`
+  - `monthly_checkin`, with questions for each month from the LLC's one-on-one list
+  - `exam_prep`
+  - `belonging`
+  - `resource_finder`
+
+  Every check-in starts by explaining what LIMA records and who reads it, then asks for consent. Students can say **skip** or **stop** at any time.
+- **Three ways to start:**
+  - A student walks up, holds the foot pedal, and says "Hi LIMA". LIMA asks their name and whether it's their first time or their monthly check-in.
+  - A Peer Mentor starts a check-in from the Gigi app over Bluetooth.
+  - A student scans a QR code and types on their phone.
+- **Talking or typing.** A USB foot pedal works as push-to-talk: the microphone is only used while it's held down, and LIMA waits without rushing students who need time to think. Students can also type on their phone and mute LIMA's voice.
+- **Safety triage.** A keyword screen runs on every reply (`src/gigi/mentor/safety.py`).
+  - **Urgent:** self-harm, including slang and talk about a friend. LIMA stops the script, gives crisis resources (988), and flags the conversation as urgent.
+  - **Follow-up:** low mood, feeling overwhelmed, or skipping class. LIMA shares a resource and flags it for the Peer Mentor.
+
+  Crisis responses are always scripted, never generated by a language model.
+- **Human review.** Peer Mentors and LLC staff log in to the robot's web page to read check-ins and approve the profile facts LIMA suggests (classes, hobbies). The transcript is deleted after review, or after 14 days.
+- **Memory with consent.** LIMA only remembers profile facts a person has approved. It uses them to welcome students back ("I hope the crocheting is going well").
+- **Optional on-robot language model.** A short, friendly reply on light questions, and a natural welcome-back line. It runs only on the robot (Ollama), so students' words never leave it. It is skipped after any safety flag.
+- **Robot-like embodiment.** The `lima` face (aqua features on navy) has moods for listening, thinking, happy, empathy, and calm. It blinks naturally and shows a microphone badge while listening. The voice is Piper `en_US-amy-medium` at 1.3x speed.
+
+## Design principles
+
+These come from interviews with LLC Peer Mentors and staff, and they shape every change (see [CLAUDE.md](CLAUDE.md)):
+
+- **Scope:** low-risk information and routine admin. Demand peaks during welcome week, NSO, and the first week of classes.
+- **Hand-off to humans:** emotional support goes to Peer Mentors. Serious distress gets resources and a flag for a person.
+- **Transparency first:** LIMA says what it records, when it tells a person, and what it passes on, before the student shares anything. It never over-promises and never gives medical or counseling advice. FERPA applies.
+- **Access:** only Peer Mentors and LLC staff may read notes, and a human reviews everything LIMA logs.
+- **Approachable:** robot-like rather than humanlike, with typing as an option for students who find talking or eye contact uncomfortable.
+
+## Status and known gaps
+
+LIMA is a working prototype that has been tested on the robot (gigi-198) and in the virtual robot. Before it is used with real students:
+
+- **Notifications:** urgent flags notify nobody automatically. They appear only when someone logs in.
+- **Logins:** accounts use local passwords instead of IU login, and the web page is plain HTTP on the local network.
+- **Identity:** the student web page trusts the name a student types.
+- **Wording:** event and crisis text is sample text awaiting LLC staff. Resource answers come from the 2026-27 Peer Mentor training and still need staff review.
+- **Untested on the Orange Pi:** the on-robot language model replies and the walk-up start.
+- **Wi-Fi:** phones may not reach the robot on IU Guest, because it may isolate devices and students normally use eduroam. Test it first, or use the robot's own hotspot (`tools/lima_qr.py --hotspot`).
+- **Child-oriented prompts remain** in older LLM code: `interaction/manager.py`, `core/conversation.py`, `core/robot.py`, and `interaction/safety_filter.py`.
+
+Changes to escalation, identity, or data handling need explicit decisions by the team and the LLC. See [CHANGELOG.md](CHANGELOG.md) for what has changed and how each change was validated.
+
+---
+
+## Quick start on a laptop
+
+No robot needed. Requires Python 3.10 or newer.
+
+```powershell
+git clone https://github.com/MaryGaney/LIMA_Project.git
+cd LIMA_Project
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1          # Linux / macOS: source .venv/bin/activate
+python -m pip install --upgrade pip setuptools wheel
+python -m pip install -e ".[dev]"
+git lfs install; git lfs pull
+```
+
+Try a check-in on the virtual robot:
+
+```powershell
+gigi lima-user add yourname --role admin   # first time only: a staff account for the review page
+gigi virtual                               # terminal 1: Virtual Robot Console, http://127.0.0.1:5050
+gigi lima --virtual                        # terminal 2: LIMA web app, http://127.0.0.1:5080/student
+```
+
+In the console, start **Walk-up: LIMA asks** or any check-in, and type the student's replies. Log in at `http://127.0.0.1:5080/login` to review the result. A web app run on a laptop uses its own test database. The robot keeps its own, so log in to the robot's page to see real check-ins.
+
+## Running LIMA on the robot
+
+The step-by-step guide for students, Peer Mentors, and staff (with poster text) is [docs/LIMA_USER_GUIDE.md](docs/LIMA_USER_GUIDE.md). In short:
+
+- **At boot:** the robot starts its Bluetooth service, the LIMA web page (port 5080), and idle mode. LIMA then says how to start: hold the pedal and say hi.
+- **Students:** walk up and use the pedal, or scan the QR code to type on their phone.
+- **Staff:** log in at `http://<robot address>:5080/login`.
+
+For the tech team:
+
+```powershell
+python tools/lima_bt_update.py --name gigi-198 --once   # send code changes over Bluetooth
+python tools/lima_bt_packages.py --name gigi-198        # install Piper, the Amy voice, and pedal support
+python tools/lima_qr.py --address <robot address>       # printable QR codes (or --hotspot)
+python tools/bt_ssh.py --name gigi-198 --auto-enable    # SSH over Bluetooth, then: ssh -p 2222 orangepi@127.0.0.1
+```
+
+On the robot, create the first admin with `PYTHONPATH=src .venv/bin/python -m gigi.cli lima-user add <username> --role admin`, and check the pedal with `sudo PYTHONPATH=src .venv/bin/python -m gigi.perception.push_to_talk` (stop `gigi-bluetooth.service` first). Turn the robot off with `sudo poweroff`; cutting the power can corrupt the boot settings (see `BUG_LOG.md`). `tools/deploy.py` (rsync over SSH) and `tools/sync_to_robot.py` remain available when the robot is reachable over Wi-Fi.
+
+---
+
+## System architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                      ACTIVITIES & APPLICATIONS                          │
-│   LIMA mentor check-ins  •  LIMA web app  •  Alive (idle) mode          │
+│  LIMA check-ins & walk-up  •  LIMA web app (kiosk + review)  •  Idle    │
 ├─────────────────────────────────────────────────────────────────────────┤
-│                   INTERACTION & COGNITIVE PLANNING                      │
-│   Check-in engine  •  Safety triage  •  Safety Filter  •  LLM clients   │
+│                          LIMA MENTOR LOGIC                              │
+│  Check-in engine • Safety triage • Store (SQLite) • On-robot LLM replies│
 ├───────────────────────────────────┬─────────────────────────────────────┤
 │         PERCEPTION LAYER          │          EXPRESSION LAYER           │
-│  • Vision (Face / Gaze / Emotion) │  • Animated Face Display (Pygame/CV)│
-│  • Hearing (Whisper / Vosk ASR)   │  • Speech Synthesis (Silero / Piper)│
-│  • Speaker ID (Resemblyzer/RKNN)  │  • Viseme Lip-Sync Generation       │
-│  • Pronunciation Evaluation (GOP) │  • Kinematic Servo Gestures (S-Curve│
+│  • Hearing (Whisper / SenseVoice) │  • Animated face with moods         │
+│  • Push-to-talk foot pedal        │  • Speech (Piper, Silero, Nix TTS)  │
+│  • Vision (face / gaze)           │  • Viseme lip-sync                  │
+│  • Speaker ID                     │  • Servo gestures (S-curve)         │
 ├───────────────────────────────────┴─────────────────────────────────────┤
 │                     CORE ORCHESTRATION & DAEMON                         │
-│       GigiRobot Manager  •  Interaction Logger  •  Bluetooth / TCP      │
+│   GigiRobot  •  Bluetooth / TCP daemon  •  Wi-Fi & hotspot  •  Config   │
 ├─────────────────────────────────────────────────────────────────────────┤
-│                     HARDWARE ABSTRACTION LAYER (HAL)                    │
-│   PCA9685 Servos (Real / Sim) • Camera (V4L2/DShow) • RK3588 NPU Runner │
+│                    HARDWARE ABSTRACTION LAYER (HAL)                     │
+│   PCA9685 servos (real / virtual) • Camera • RK3588 NPU • Audio devices │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
----
-
-## Repository & Package Layout
-
-The repository follows standard Python packaging (`src/` layout) governed by `pyproject.toml` (PEP 621):
+## Repository layout
 
 ```
-gigi/
-├── Assets/                        # Character graphics, UI feedback icons, audio recordings
-│   ├── face/                      # Sprite sheets for characters: fuzzy, gigi, tutti, valera
-│   ├── audio/                     # Sound effects and activity prompt audio
-│   └── recorded_speech/           # Local cache of synthesized speech waveforms
-├── Resources/                     # Acoustic models, neural weights, and NPU binaries
-│   ├── vosk-model-small-en-us/    # Offline Kaldi/Vosk speech recognition models
-│   ├── voice-encoder.rknn         # Precompiled RKNN NPU model for speaker identification
-│   └── nix/                       # Nix TTS model files
-├── Setup/                         # Linux & Orange Pi provisioning scripts and services
-│   ├── systemd/                   # systemd unit files (gigi.service, bluetooth daemon)
-│   ├── udev/                      # udev rules for serial ports and I2C permissions
-│   └── scripts/                   # Shell scripts for hardware initialization on boot
-├── tests/                         # Automated unit & subsystem test suite (31 tests)
-│   ├── test_local_subsystems.py   # Tests core, HAL, perception, expression, CLI
-│   └── test_lima_mentor.py        # Tests LIMA check-ins, web app, voice, and face
-├── tools/
-│   ├── interactive_session.py     # Live interactive camera, face, mic & speech runner
-│   └── deploy.py                  # SSH & Rsync deployment tool for physical Orange Pi
-├── src/
-│   └── gigi/                      # The root importable Python package
-│       ├── core/                  # Core orchestration & lifecycle management
-│       ├── hardware/              # Hardware Abstraction Layer (HAL) & simulation
-│       ├── perception/            # Computer vision, hearing, speaker recognition
-│       ├── expression/            # Screen rendering, speech synthesis, gestures
-│       ├── interaction/           # LLM clients and behavior safety filter
-│       ├── mentor/                # LIMA check-ins, safety triage, storage, web app
-│       ├── activities/            # LIMA check-in runner, alive mode, scripted engine
-│       ├── verification/          # Standalone verification & diagnostic subsystem
-│       └── cli.py                 # Unified command-line interface entry point (`gigi`)
-├── motorData.json                 # Hardware motor pin assignments and channel mapping
-├── motorData_calibrated.json      # Servo limits, neutral offsets, and gaze calibration
-├── pyproject.toml                 # Modern PEP 621 package metadata & CLI entry points
-├── .env.example                   # Environment configuration template
-├── .gitignore                     # Git ignore rules (protects credentials & biometrics)
-└── README.md                      # This documentation file
+LIMA_Project/
+├── Assets/
+│   ├── mentor/                    # LIMA check-ins (checkins/*.json) and mentor_config.json
+│   ├── face/                      # Face sprites: lima (default), fuzzy, tutti, valera
+│   ├── Motor_Calibration/         # Calibration wizard assets
+│   ├── Demo/, audio/              # Used by `gigi demo` and speech
+├── Resources/                     # Speech and ML models (Git LFS); Piper voices are git-ignored
+├── Setup/                         # Orange Pi provisioning, Bluetooth service, boot scripts
+├── docs/                          # LIMA guides, virtual robot, testing, Bluetooth SSH, knowledge/
+├── tests/                         # unittest suite (165 tests)
+├── tools/                         # Bluetooth updater/packages/SSH, QR codes, voices, deployment
+├── src/gigi/
+│   ├── mentor/                    # LIMA: check-in engine, safety, store, walk-up, web app (portal/)
+│   ├── activities/                # mentor/ (check-in runner), alive_mode/ (idle), scripted/
+│   ├── core/                      # GigiRobot, config, daemon, voice settings, remote access
+│   ├── perception/                # Hearing, push-to-talk pedal, vision, speaker ID
+│   ├── expression/                # Face, speech, visemes, movement
+│   ├── interaction/               # LLM providers and the behavior safety filter
+│   ├── hardware/                  # PCA9685 motors, calibration, camera, NPU
+│   ├── virtual/                   # Virtual robot and Virtual Robot Console
+│   ├── verification/              # Hardware and AI diagnostics
+│   └── cli.py                     # The `gigi` command
+├── CHANGELOG.md                   # Every change: what, why, files, validation, gaps
+├── CLAUDE.md                      # Project direction and working rules
+└── BUG_LOG.md                     # Robot and image issues inherited from Gigi
 ```
 
----
+LIMA data (`data/lima/`, `data/settings/`), Piper models, per-robot calibration, and recordings are git-ignored and must never be committed.
 
-## Subsystem Deep Dive
+## Subsystems
 
-### 1. Core (`gigi.core`)
-- **`robot.py`**: The `GigiRobot` (and alias `Character`) class orchestrates all subsystems. It manages the lifecycle of perception, expression, conversation, and logging.
-- **`config.py`**: Centralized, typed configuration. Automatically resolves absolute project paths (`ASSETS_DIR`, `RESOURCES_DIR`) and detects runtime environment (`IS_ROBOT = True` on Linux / Orange Pi; `False` on Windows/macOS).
-- **`logger.py`**: Structured interaction logging (`InteractionLogger`). Records time-synchronized audio streams, video frames, transcribed text, robot actions, and user feedback into user-specific session folders.
-- **`daemon.py`**: Dual-protocol communication server supporting Bluetooth RFCOMM (for the Gigi mobile tablet app) and TCP sockets (for desktop orchestration).
-- **`conversation.py`**: Multi-turn dialogue management, intent recognition, and short-term conversational context.
+### LIMA mentor (`gigi.mentor`), added in this fork
+- **`checkin.py`:** runs the JSON check-in scripts. Handles consent, skip and stop, month-specific steps, profile mentions, returning-student steps, and walk-up routing.
+- **`safety.py`:** the keyword triage (urgent, follow-up, note). It is deliberately simple and transparent: a screen that pulls in a human, not a clinical judgement.
+- **`store.py`:** SQLite storage at `data/lima/lima.db` for students, sessions, transcripts, flags, staff accounts, and an audit log. It handles review-then-delete and retention.
+- **`walk_up.py`:** starts a check-in from a pedal press while the robot is idle.
+- **`reactions.py`:** short replies and welcome-back lines from the on-robot Ollama model, filtered by the same safety screen.
+- **`emotion.py`:** picks LIMA's facial mood from what was said.
+- **`portal/`:** the `gigi lima` web app, with the student kiosk (typing on phones) and the mentor and staff review pages.
+- **`web_service.py`:** runs the web page on the robot and starts check-ins that students begin on their phones.
 
-### 2. Hardware Abstraction Layer (`gigi.hardware`)
-- **`motors.py`**: PCA9685 I2C 16-channel PWM servo controller. Detects physical I2C bus availability. On workstations (Windows/macOS), it **automatically defaults to software simulation mode**, allowing full kinematic calculations without crashing.
-- **`calibration.py`**: Reads, verifies, and persists servo limits (`min_pulse`, `max_pulse`), neutral positions, and look-at orientation parameters from `motorData_calibrated.json`.
-- **`camera.py`**: Video capture port enumeration and initialization with DirectShow (Windows) or V4L2 (Linux) backend selection.
-- **`npu.py`**: Interface to Rockchip's `rknnlite` runtime for running accelerated ONNX-to-RKNN models on the RK3588 NPU.
+### Core (`gigi.core`)
+- **`robot.py`:** `GigiRobot` (alias `Character`) runs perception, expression, and logging together.
+- **`daemon.py`:** the Bluetooth RFCOMM and TCP command server. It launches activities, starts the LIMA web page and optional hotspot at boot, and manages Wi-Fi.
+- **`config.py`:** paths and runtime detection (`IS_ROBOT`, `GIGI_VIRTUAL`).
+- **`voice_settings.py`:** the robot voice (`data/settings/voice.json`). Developer-only.
 
-### 3. Perception (`gigi.perception`)
-- **`vision.py` & `vision_helper.py`**: Real-time face detection, facial landmark mesh tracking, head pose / eye gaze estimation, and facial emotion classification using MediaPipe and OpenCV.
-- **`hearing.py` & `whisper_helper.py`**: Streaming ASR using **Faster-Whisper** (`int8` quantization) and offline **Vosk**. Includes WebRTC Voice Activity Detection (VAD), dynamic ambient noise calibration, and linear audio resampling (48 kHz mic to 16 kHz model).
-- **`speaker_id.py`**: Voice embedding database matching user vocal prints for speaker verification.
-- **`pronunciation.py`**: Goodness of Pronunciation (GOP) phoneme scoring using Citrinet acoustic models.
+### Perception, expression, hardware, interaction
+- **Hearing:** Faster-Whisper or SenseVoice on the NPU, plus Vosk, with voice-activity detection. `push_to_talk.py` reads the USB foot pedal through evdev.
+- **Face:** a 2D animated face with character profiles. `lima` is the default, with moods and natural blinks.
+- **Speech:** Piper (default, the Amy voice), Silero, and Nix TTS, with caching and respellings for words the voice mispronounces.
+- **Movement:** S-curve servo trajectories across six joints, locked until calibrated.
+- **Interaction:** pluggable LLM clients (Ollama, OpenAI, Azure) and the inherited behavior safety filter.
 
-### 4. Expression (`gigi.expression`)
-- **`face_display.py` & `face_definitions.py`**: 2D animated face engine with character profiles (`fuzzy`, `gigi`, `tutti`). Renders dynamic blinking, gaze redirection, smiling, speaking mouth shapes, and visual feedback icons (such as the **listening ear** indicator). Supports both Pygame and OpenCV rendering backends in windowed or fullscreen modes.
-- **`speech.py`**: Multimodal speech synthesis supporting **Silero TTS**, **Piper**, **MeloTTS**, and **eSpeak-NG**, with automatic local waveform caching.
-- **`visemes.py`**: Synchronizes facial mouth visemes with speech waveform envelopes for realistic lip movements.
-- **`movement.py` & `gesture_definitions.py`**: Generates smooth multiaxis kinematic trajectories using S-curve interpolation across 6 degrees of freedom (neck, torso, left/right shoulder, left/right elbow).
+### Activities (`gigi.activities`)
+- **`mentor/mentor_checkin.py`:** runs a LIMA check-in, or the walk-up flow (`walk_up`).
+- **`alive_mode/`:** idle behavior (blinks, gaze shifts) and the walk-up pedal listener.
+- **`scripted/`:** the graph engine used by the motor calibration wizard.
 
-### 5. Interaction (`gigi.interaction`)
-- **`safety_filter.py`**: Safety filter inspecting LLM outputs and user inputs (still child-oriented; see CLAUDE.md).
-- **`llm/`**: Pluggable multi-provider client supporting local **Ollama** models, OpenAI API, and Azure OpenAI.
-
-The children's lesson planner, strategy catalog, interaction runners, and Flask planner were removed for LIMA (see CHANGELOG.md). LIMA's own features are in `gigi.mentor` (see `docs/LIMA_MENTOR.md`).
-
-### 6. Activities (`gigi.activities`)
-- **`mentor/`**: `mentor_checkin.py` runs a LIMA one-on-one check-in (`Assets/mentor/checkins/`).
-- **`alive_mode/`**: Autonomous social presence behavior with natural gaze shifts, blinking, face tracking, and subtle breathing gestures (the robot's idle mode).
-- **`scripted/`**: Directed graph engine (`ScriptGraph`) used by the motor calibration wizard.
-
-The children's activities (Reading Fluency, Mastermind, Math Quest, Story Game, Werewolf, Dance, social demos, and the Ferris/Lego/Halloween lessons) were removed for LIMA.
-
-### 7. Verification (`gigi.verification`)
-*(Standalone package)*
-- **`hardware/`**: Diagnostics for physical actuators: `verify_motors`, `verify_camera`, `verify_screen`, `verify_mic`, `verify_speaker`, `verify_gestures`, `calibrate_motors`.
-- **`ai/`**: Cognitive pipeline diagnostics: `verify_stt`, `verify_tts`, `verify_face`, `verify_follow_face`, `verify_voice`, `verify_llm`.
-- **`cli.py`**: Diagnostic test dispatcher invoked via `gigi verify` or `gigi-verify`.
+Gigi's children's activities, lesson planner, strategy catalog, and Flask planner were removed in December 2026 (see the CHANGELOG). Upstream merges show modify/delete conflicts for them; resolve those by keeping them deleted.
 
 ---
 
-## Hardware Abstraction & Simulation
+## Hardware abstraction and the virtual robot
 
-Gigi is built to be developed, tested, and demonstrated on **any personal computer (Windows, macOS, Linux)** without requiring the physical robot:
+Everything can be developed on Windows, macOS, or Linux without the robot:
 
-| Subsystem | On Physical Robot (Orange Pi 5 Pro) | On Host Workstation (Windows / macOS) |
+| Subsystem | On the robot (Orange Pi 5 Pro) | On a workstation |
 | :--- | :--- | :--- |
-| **Servos (PCA9685)** | Hardware I2C bus (`/dev/i2c-3`) | Software simulation mode (kinematics verified, no hardware errors) |
-| **Camera** | V4L2 USB camera (`/dev/video0`) | DirectShow / OpenCV webcam (`cv2.VideoCapture(0)`) |
-| **Display** | Fullscreen portrait LCD (800×1280) | Resizable desktop window (Pygame / OpenCV) |
-| **Microphone** | ReSpeaker / USB mic array | Default OS audio input (built-in mic, headset, USB mic) |
-| **Speakers** | 3.5mm / USB amplifier audio output | Default OS audio output (speakers / headphones) |
-| **NPU Acceleration**| Rockchip RK3588 6 TOPS NPU (`rknnlite`) | CPU fallback via PyTorch, ONNXRuntime, and Faster-Whisper |
+| **Servos (PCA9685)** | I2C bus | No-op without virtual mode; commanded positions in the virtual robot |
+| **Camera** | V4L2 USB camera | Webcam, or the console's editable scene |
+| **Display** | Fullscreen portrait screen | Desktop window, or mirrored in the console |
+| **Microphone / pedal** | USB mic and foot pedal | Typed replies in the console |
+| **Speakers** | USB or 3.5 mm audio | Captions, or real TTS with `GIGI_VIRTUAL_SPEECH=real` |
+| **NPU** | RK3588 NPU (`rknnlite`) | CPU fallbacks |
 
----
-
-## Getting Started (Local Workstation)
-
-### 1. Prerequisites
-- **Python 3.10, 3.11, or 3.12**
-- Git
-- A working webcam, microphone, and speakers
-
-### 2. Setup Virtual Environment
 ```powershell
-# Clone the repository
-git clone https://github.com/gogordon-iu/gigi.git
-cd gigi
-
-# Create virtual environment
-python -m venv venv
-
-# Activate virtual environment
-# Windows (PowerShell):
-.\venv\Scripts\Activate.ps1
-# Linux / macOS:
-source venv/bin/activate
-
-# Install Gigi in editable development mode
-pip install -e .
+gigi virtual          # Virtual Robot Console at http://127.0.0.1:5050
 ```
 
-### 3. Environment Configuration
-Copy `.env.example` to `.env`:
-```powershell
-cp .env.example .env
-```
-*(Optional: set your `OPENAI_API_KEY` or configure local `OLLAMA_BASE_URL` in `.env` if using LLM features).*
+The console runs the unchanged activity code with software stand-ins. You type the student's replies, edit who the camera "sees", and watch the real face and the commanded joint positions. It is not a physics simulation, so movements are only validated when seen on hardware. See [docs/VIRTUAL_ROBOT.md](docs/VIRTUAL_ROBOT.md) and [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md).
 
----
+To try the face, camera, microphone, and speech together on your own computer, run `python tools/interactive_session.py`.
 
-## Git LFS Setup for Neural Weights
+## Git LFS for model files
 
-Gigi utilizes pre-trained acoustic models, neural viseme mapping tables, and embedded RKNN NPU binaries. These binary assets are managed under **Git Large File Storage (LFS)**:
+Acoustic models and NPU binaries are stored with Git LFS (`*.onnx`, `*.rknn`, `*.mdl`, `*.fst`, `*.dubm`, `*.ie`, `*.mat`, `*.pt`, `*.pth`):
 
 ```bash
-# Install Git LFS hooks on your machine
 git lfs install
-
-# Pull all model weights and binary assets
 git lfs pull
 ```
 
-The tracked binary patterns include `*.onnx`, `*.rknn`, `*.mdl`, `*.fst`, `*.dubm`, `*.ie`, `*.mat`, `*.pt`, and `*.pth`.
+## Motor calibration and the safety lockout
+
+Servo limits differ from robot to robot. Each robot's calibration lives in `motorData_calibrated.json`, which is **excluded from Git**; `motorData_calibrated.example.json` is the template. Until a robot is calibrated, every physical movement is locked out and returns `{"status": "error", "error": "uncalibrated", "requires_calibration": true}`. Speech, the face, and check-ins still work.
+
+Calibrate on the robot with `gigi calibrate`, or send `CALIBRATE` from the Gigi app. Never bypass the lockout or copy another robot's calibration.
 
 ---
 
-## Motor Calibration & Physical Safety Lockout
-
-Physical safety of child participants and prevention of servo gear damage are paramount in social robotics.
-
-### Calibration Safety Architecture
-- **Robot-Specific Calibrations**: Servo horn alignments, physical offsets, and mechanical linkage limits vary from unit to unit. The active calibration is stored locally in `motorData_calibrated.json` and is strictly **excluded from Git**.
-- **Template Reference**: Newly flashed robots or fresh checkouts receive `motorData_calibrated.example.json` containing default center points and safe travel bounds.
-- **Hardware Lockout Guard**: When the robot powers on or starts the background daemon, the system verifies whether `motorData_calibrated.json` exists and differs from the uncalibrated template.
-  - If **uncalibrated**, all physical servo movements (gestures, arm swings, neck tilts) are **locked out**. Any attempt to command physical movement returns a safety error: `{"status": "error", "error": "uncalibrated", "requires_calibration": true}`.
-  - Speech, facial animation, and cognitive reasoning remain fully operational.
-
-### Running the Motor Calibration Wizard
-To calibrate a physical robot:
-```bash
-# Run locally on the robot via CLI
-gigi calibrate
-```
-Or trigger calibration remotely from the **Gigi Mobile App** or Bluetooth terminal by sending:
-```
-CALIBRATE
-```
-Once the calibration sequence successfully completes, `motorData_calibrated.json` is updated and the hardware lockout is immediately lifted.
-
----
-
-## LIMA Peer Mentor
-
-This fork adapts Gigi into **LIMA**, a robot peer mentor for the Luddy Living Learning Center:
-- a robot-like `lima` face
-- a gender-neutral Piper voice with adjustable speed
-- typed or spoken one-on-one check-ins
-- a web app where Peer Mentors and staff review check-ins, keep profile facts, and delete transcripts
+## Tests
 
 ```powershell
-gigi lima-user add yourname --role admin   # first time
-gigi virtual                               # terminal 1
-gigi lima --virtual                        # terminal 2, then open http://127.0.0.1:5080/student
-```
-
-See [docs/LIMA_MENTOR.md](docs/LIMA_MENTOR.md).
-
----
-
-## Virtual Robot (No Hardware Needed)
-
-Run any activity on your laptop with no robot, microphone, camera, servos, or LLM server:
-
-```powershell
-gigi virtual
-# opens http://127.0.0.1:5050
-```
-
-The **Virtual Robot Console** runs the unchanged activity code with software stand-ins: you type the student's replies, edit who the camera "sees", watch the robot's real animated face and commanded joint positions, and write the robot's replies yourself (Wizard-of-Oz) when no LLM is running. See [docs/VIRTUAL_ROBOT.md](docs/VIRTUAL_ROBOT.md) for what is and is not simulated, and [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md) for the path from unit tests to sessions with students.
-
----
-
-## Interactive Live Demonstration
-
-Experience Gigi's multimodal loop in real time right on your computer screen:
-
-```powershell
-python tools/interactive_session.py
-```
-
-### What this runs:
-1. **Gigi Animated Face Window**: Opens Gigi's 2D animated face on your desktop, with blinking, smiling, and looking around.
-2. **Real-Time Camera Feed Window**: Captures your webcam feed with real-time face detection (`"User Detected"`).
-3. **Speech Synthesis (TTS)**: Gigi introduces herself out loud through your computer speakers.
-4. **Speech Recognition (ASR)**: The visual **listening ear icon** illuminates on Gigi's face. Gigi records your voice from your microphone, transcribes it with Faster-Whisper, prints it to the console, and speaks back what it heard!
-
----
-
-## Running Subsystem Tests
-
-Run the complete 31-test automated suite across core configs, hardware simulation, perception algorithms, game logic, and script graphs:
-
-```powershell
-# Run full unit test suite
 python -m unittest discover -s tests -p "test_*.py" -v
+ruff check --select F,E9,B src/ tests/
 ```
 
-All 31 tests run locally in simulation without physical robot hardware.
+The 165 tests run without hardware. They use mocked robot I/O, a temporary `MentorStore`, and fictional names. CI (`.github/workflows/ci.yml`) runs them on Ubuntu with Python 3.10 and 3.11. Tests and the virtual robot don't replace checking sensors, audio, the pedal, and servos on the robot itself.
 
----
-
-## CLI Usage Guide
-
-The unified `gigi` command-line tool provides intuitive subcommands:
+## CLI reference
 
 ```powershell
-# View all available commands
 gigi --help
-
-# 1. Run hardware and cognitive diagnostics
-gigi verify all
-gigi verify camera
-gigi verify motors
-gigi verify screen
-gigi verify speaker
-gigi verify mic
-gigi verify face
-gigi verify llm
-
-# 2. Launch the LIMA web app (student check-ins + mentor/staff review)
-gigi lima
-# Open http://localhost:5080 in your browser
-
-# 3. Launch interactive robot capabilities demo
-gigi demo
-
-# 4. Test activities on the virtual robot (no hardware)
-gigi virtual
-gigi virtual --activity mentor_checkin_monthly_checkin
-
-# 5. Calibrate robot servo limits (when connected to physical robot)
-gigi calibrate
-
-# 6. Start background daemon (Bluetooth RFCOMM + TCP server)
-gigi start
+gigi virtual [--activity mentor_checkin_walk_up]      # virtual robot
+gigi lima [--virtual]                                  # LIMA web app on 127.0.0.1:5080
+gigi lima-user add|passwd|list [username] --role mentor|staff|admin
+gigi verify all | camera | motors | screen | speaker | mic | face | llm
+gigi calibrate                                         # servo calibration (robot only)
+gigi demo                                              # greeting and movement demo
+gigi start                                             # Bluetooth + TCP daemon (the robot runs this at boot)
 ```
 
----
+## Companion app
 
-## Deploying to Physical Robot (Orange Pi 5 Pro)
+The **Gigi app** ([`gogordon-iu/gigi-app`](https://github.com/gogordon-iu/gigi-app), React Native and web) connects to the robot over Web Bluetooth or Web Serial. It shows the robot's Wi-Fi status and lets you start activities. The **LIMA tab** adds three things:
+- **I want to talk with LIMA**, which starts a check-in by voice or on a phone
+- turning the LIMA web page on and off
+- QR codes for students and staff
 
-When you are ready to synchronize your code updates to the physical Gigi robot over Wi-Fi/Ethernet:
+The LIMA tab is on the `lima-tab` branch of the team's copy of the app and is not yet in the published app. Run it locally with `npm run web` and open it in Chrome.
 
-```powershell
-# Synchronize code to robot over SSH / Rsync
-python tools/deploy.py --host 192.168.0.50
+## Documentation
 
-# Deploy and automatically restart the background systemd service
-python tools/deploy.py --host 192.168.0.50 --restart-service
-```
-
-Deployment excludes local virtual environments (`venv/`), caches (`__pycache__`), and sensitive environment files while ensuring the robot receives the clean `src/` packages.
-
----
-
-## Mobile & Web Companion App
-
-The **Gigi Classroom Assistant Portal** (`gigi-app`) is the official React Native / Web application for classroom teachers, students, and researchers:
-- **Repository**: [`gogordon-iu/gigi-app`](https://github.com/gogordon-iu/gigi-app)
-- **Features**: Direct Web Serial Bluetooth connection, real-time log monitoring, one-touch activity launching, AI Lesson Planner with Azure OpenAI GPT-4o, automated DALL-E 3 image generation, and dynamic state-machine authoring.
+| Document | For |
+| --- | --- |
+| [docs/LIMA_USER_GUIDE.md](docs/LIMA_USER_GUIDE.md) | Students, Peer Mentors, and LLC staff; poster text |
+| [docs/LIMA_MENTOR.md](docs/LIMA_MENTOR.md) | How LIMA's features work and how to configure them |
+| [docs/LIMA_FACE.md](docs/LIMA_FACE.md) | The face design and moods |
+| [docs/VIRTUAL_ROBOT.md](docs/VIRTUAL_ROBOT.md), [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md) | Testing without hardware |
+| [docs/BLUETOOTH_SSH_GUIDE.md](docs/BLUETOOTH_SSH_GUIDE.md), [Setup/PROVISIONING.md](Setup/PROVISIONING.md) | Robot access and setup |
+| [docs/knowledge/](docs/knowledge/) | Reference material, for example Luddy major requirements |
+| [CHANGELOG.md](CHANGELOG.md), [BUG_LOG.md](BUG_LOG.md) | Change history and known robot issues |
 
 ---
 
-## Community, Contributing & Security
+## Relationship to Gigi
 
-We welcome contributions, feature suggestions, and research collaborations!
-- **Contributing Guidelines**: See [CONTRIBUTING.md](CONTRIBUTING.md) for environment setup and pull request workflows.
-- **Code of Conduct**: We adhere to the Contributor Covenant v2.1. See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-- **Security Policy**: For vulnerability reporting and physical robot safety disclosures, refer to [SECURITY.md](SECURITY.md).
+- **Upstream:** [`gogordon-iu/gigi`](https://github.com/gogordon-iu/gigi) (git remote `upstream`). Gigi's full earlier history is archived at [`gogordon-iu/gigi-archive`](https://github.com/gogordon-iu/gigi-archive).
+- **What this fork keeps:**
+  - the robot platform, face and speech engines, hearing, motor control and calibration
+  - the Bluetooth daemon and fleet updater
+  - the virtual robot and the diagnostics
+- **What this fork adds:** everything in `src/gigi/mentor/`, the LIMA activities and check-ins, the `lima` face, the push-to-talk pedal, the Piper voice setup, and the LIMA tools and docs.
+- **What this fork removes:** Gigi's children's activities, lesson planner, and related assets. LIMA is for college students and must not ship child-oriented behavior as mentor behavior.
+- **Staying up to date:** upstream changes are merged from `upstream/main`. Bluetooth and robot-image fixes generally apply to both projects.
 
----
+Gigi was developed by the Human-Robot Interaction and Social Robotics team at Indiana University Bloomington. LIMA is developed by the LIMA team for INFO-I 440 at Indiana University. Questions about LIMA belong in this repository; questions about the Gigi platform belong upstream.
 
-## Historical Code Archive
+## Contributing, conduct, and security
 
-In accordance with our code cleaning and public release policy:
-- The full, unedited historical codebase and previous commit history have been preserved and archived at:  
-  **[`gogordon-iu/gigi-archive`](https://github.com/gogordon-iu/gigi-archive.git)**
-- The current repository represents the clean, restructured, and tested architecture intended for public open-source distribution and Orange Pi 5 Pro eMMC flashing.
+- [CONTRIBUTING.md](CONTRIBUTING.md): setup, the rules for LIMA changes, and where to send changes (this fork or upstream Gigi)
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): the Contributor Covenant 2.1
+- [SECURITY.md](SECURITY.md): how to report security, privacy, or physical-safety problems
 
----
+## License
 
-## License & Citation
-
-This project is licensed under the **Apache License 2.0** - see the [LICENSE](LICENSE) file for details.
-
-Developed by the **Human-Robot Interaction & Social Robotics Team** at **Indiana University Bloomington**.
+Apache License 2.0, the same as Gigi. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The original Gigi code is © its authors. This fork's modifications are © the LIMA team and released under the same license.

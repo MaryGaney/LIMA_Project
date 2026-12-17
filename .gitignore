@@ -249,3 +249,7 @@ backups/
 Resources/piper/
 # LIMA: face sprite slices are regenerated from Assets/face/lima_face.*.png at startup
 Assets/face/lima/
+
+# Demo videos are too large for git (GitHub limit 100 MB); host them as a release asset or video link
+*.mp4
+*.mov

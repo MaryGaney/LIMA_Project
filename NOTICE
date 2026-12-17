@@ -1,0 +1,16 @@
+LIMA: a robot peer mentor for the Luddy Living Learning Center
+https://github.com/MaryGaney/LIMA_Project
+
+This product is a modified version (fork) of Gigi, an open-source social robot
+platform developed by the Human-Robot Interaction & Social Robotics team at
+Indiana University Bloomington:
+https://github.com/gogordon-iu/gigi
+
+Gigi is licensed under the Apache License, Version 2.0. The original Gigi code
+remains copyright its authors.
+
+Modifications in this fork (the LIMA peer-mentor features in src/gigi/mentor/,
+the LIMA check-ins, face, voice and pedal setup, tools, and documentation, and
+the removal of Gigi's children's activities) are copyright 2026 the LIMA team
+(INFO-I 440, Indiana University) and are licensed under the Apache License,
+Version 2.0. See CHANGELOG.md and the git history for which files were changed.

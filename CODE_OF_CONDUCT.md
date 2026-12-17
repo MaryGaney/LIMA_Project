@@ -1,5 +1,7 @@
 # Contributor Covenant Code of Conduct
 
+This Code of Conduct applies to the **LIMA** project (this repository), a fork of the [Gigi social robot platform](https://github.com/gogordon-iu/gigi). LIMA adopts the same Contributor Covenant as Gigi. For conduct in Gigi's own spaces (its issues, pull requests, and discussions), follow and report under [Gigi's Code of Conduct](https://github.com/gogordon-iu/gigi/blob/main/CODE_OF_CONDUCT.md).
+
 ## Our Pledge
 
 We as members, contributors, and leaders pledge to make participation in our community a harassment-free experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, caste, color, religion, or sexual identity and orientation.
@@ -36,7 +38,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the project maintainers at **gogordon@iu.edu**. All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior in LIMA spaces may be reported privately to the LIMA maintainers through the repository owner, [MaryGaney](https://github.com/MaryGaney). If a report involves a LIMA maintainer, or you prefer not to contact the team, report it to the INFO-I 440 course staff. All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
