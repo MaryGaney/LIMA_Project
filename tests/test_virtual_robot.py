@@ -109,12 +109,14 @@ class TestVirtualHearingAndSpeech(unittest.TestCase):
         self.assertIsInstance(speech, VirtualSpeech)
 
     def test_speech_caption_timing_and_envelope(self):
-        from gigi.virtual.speech import VirtualSpeech, estimate_duration
+        from gigi.virtual.speech import WORDS_PER_SECOND, VirtualSpeech, estimate_duration
 
         speech = VirtualSpeech()
         key = speech.update_audio_objects(text="Hello there friend")
         obj = speech.audio_objects[key]
-        self.assertAlmostEqual(obj["duration"], estimate_duration("Hello there friend"))
+        # the robot's speaking rate (data/settings/voice.json, default 1.1) shortens the caption
+        expected = estimate_duration("Hello there friend", WORDS_PER_SECOND * speech._rate())
+        self.assertAlmostEqual(obj["duration"], expected)
         self.assertEqual(len(obj["envelope"]), int(-(-obj["duration"] // speech.sample_rate)))
         start = [None]
         stop = threading.Event()
@@ -257,7 +259,7 @@ class TestVirtualConsoleAPI(unittest.TestCase):
     def test_activity_list_excludes_calibration(self):
         data = self.client.get("/api/activities").get_json()
         targets = [a["target"] for a in data["core"]]
-        self.assertIn("math_quest", targets)
+        self.assertIn("alive_mode", targets)
         self.assertFalse(any("calibrat" in t for t in targets))
         self.assertEqual(self.client.post("/api/run", json={"target": "calibrate_motors"}).status_code, 404)
         self.assertEqual(self.client.post("/api/run", json={"target": "no_such_activity"}).status_code, 404)

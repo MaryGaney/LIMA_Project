@@ -5,8 +5,9 @@ LIMA one-on-one check-in activity.
 
 Started by the daemon (`run mentor_checkin_<id>`), the LIMA web app, or the Virtual
 Robot Console. If a student started the session from the web app, the robot picks
-up that session (name, typing vs talking, speech speed); otherwise it asks for
-the student's name by voice.
+up that session (name, typing vs talking, mute); otherwise it asks for the
+student's name by voice. Conversational replies come from the on-robot language
+model when it is running (mentor/reactions.py); without it the scripted lines are used.
 """
 
 import sys
@@ -14,6 +15,7 @@ import sys
 from gigi.core.robot import GigiRobot
 from gigi.mentor.checkin import CheckinRunner
 from gigi.mentor.content import list_flows, load_config, load_flow
+from gigi.mentor.reactions import make_reactor
 from gigi.mentor.robot_io import GigiRobotIO
 from gigi.mentor.store import MentorStore
 
@@ -38,7 +40,7 @@ def main(argv):
     robot = GigiRobot(wakeup=True, activity=ACTIVITY_NAME)
     io = GigiRobotIO(robot)
     try:
-        result = CheckinRunner(io, store, flow, config, session=session).run()
+        result = CheckinRunner(io, store, flow, config, session=session, reactor=make_reactor(config)).run()
         print(f"[LIMA] Check-in '{flow_id}' finished (session {result.get('id')}, flag {result.get('flag_level')}).")
     finally:
         io.restore()

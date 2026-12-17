@@ -8,6 +8,7 @@ median pitch, and writes data/voice_audition/index.html with audio players.
 
     python tools/voice_audition.py
     python tools/voice_audition.py --libritts-sample 120 --pitch -1 1
+    python tools/voice_audition.py --rate 1.1 --band 160 200
 
 Pitch is only a rough guide: listeners judge gender from more than pitch, so pick
 the final voice by listening together (ideally with students from the LLC).
@@ -36,9 +37,11 @@ LINES = [
     "Hi, I'm LIMA, a robot peer mentor here in the Luddy Living Learning Center.",
     "That sounds like a stressful week. Want to make a quick study plan together?",
     "Counseling and Psychological Services can help with that, and your Peer Mentor can follow up with you.",
+    "There's a study night in the make her space on Tuesday. Boom-ick-uh and Lee-zohn will be there.",
 ]
-# Median F0 band often perceived as gender-ambiguous in adult speech (approximate).
-AMBIGUOUS_F0 = (145.0, 175.0)
+# Target median F0 band (approximate). 145-175 Hz is often heard as gender-ambiguous in
+# adult speech; LIMA's target leans a little higher ("semi-feminine, gender-neutral").
+AMBIGUOUS_F0 = (160.0, 200.0)
 
 
 def median_f0(wav: np.ndarray, sr: int) -> float:
@@ -50,10 +53,11 @@ def median_f0(wav: np.ndarray, sr: int) -> float:
     return float(np.median(f0)) if len(f0) else float("nan")
 
 
-def synth(voice, text, speaker_id=None, pitch=0.0):
+def synth(voice, text, speaker_id=None, pitch=0.0, rate=1.0):
     from piper.config import SynthesisConfig
 
-    chunks = list(voice.synthesize(text, syn_config=SynthesisConfig(speaker_id=speaker_id)))
+    config = SynthesisConfig(speaker_id=speaker_id, length_scale=1.0 / rate)
+    chunks = list(voice.synthesize(text, syn_config=config))
     wav = np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32)
     sr = chunks[0].sample_rate
     if pitch:
@@ -68,11 +72,16 @@ def main():
     ap.add_argument("--libritts-sample", type=int, default=100, help="LibriTTS-R speakers to scan (of 904)")
     ap.add_argument("--libritts-keep", type=int, default=8, help="Ambiguous-pitch speakers to keep")
     ap.add_argument("--pitch", type=float, nargs="*", default=[], help="Extra pitch shifts (semitones) for single-speaker voices")
+    ap.add_argument("--rate", type=float, default=1.1, help="Speaking rate (1.0 = model speed; LIMA uses a little faster)")
+    ap.add_argument("--band", type=float, nargs=2, default=list(AMBIGUOUS_F0), metavar=("LOW", "HIGH"),
+                    help="Target median pitch band in Hz")
+    ap.add_argument("--voices", nargs="*", default=None, help="Only these installed voices")
     args = ap.parse_args()
+    band = tuple(args.band)
 
     from piper import PiperVoice
 
-    voices = installed_piper_voices()
+    voices = [v for v in installed_piper_voices() if not args.voices or v in args.voices]
     if not voices:
         print("No Piper voices installed. Run: python tools/download_voices.py")
         return 1
@@ -86,11 +95,11 @@ def main():
             step = max(1, n_speakers // max(args.libritts_sample, 1))
             scanned = []
             for spk in range(0, n_speakers, step):
-                wav, sr = synth(voice, LINES[0], speaker_id=spk)
+                wav, sr = synth(voice, LINES[0], speaker_id=spk, rate=args.rate)
                 scanned.append((spk, median_f0(wav, sr)))
                 print(f"  {name} speaker {spk}: {scanned[-1][1]:.0f} Hz")
-            mid = sum(AMBIGUOUS_F0) / 2
-            in_band = [s for s in scanned if AMBIGUOUS_F0[0] <= s[1] <= AMBIGUOUS_F0[1]]
+            mid = sum(band) / 2
+            in_band = [s for s in scanned if band[0] <= s[1] <= band[1]]
             pick = sorted(in_band or scanned, key=lambda s: abs(s[1] - mid))[: args.libritts_keep]
             candidates = [(spk, 0.0) for spk, _ in pick]
         else:
@@ -101,7 +110,7 @@ def main():
             stem = label.replace(" / ", "__").replace(" ", "_").replace("+", "p")
             files, f0s = [], []
             for i, line in enumerate(LINES):
-                wav, sr = synth(voice, line, speaker_id=spk, pitch=pitch)
+                wav, sr = synth(voice, line, speaker_id=spk, pitch=pitch, rate=args.rate)
                 path = OUT_DIR / f"{stem}__{i}.wav"
                 sf.write(path, wav, sr)
                 files.append(path.name)
@@ -110,23 +119,25 @@ def main():
             rows.append({"label": label, "voice": name, "speaker_id": spk, "pitch": pitch, "f0": f0, "files": files})
             print(f"{label}: median pitch {f0:.0f} Hz")
 
-    rows.sort(key=lambda r: abs(r["f0"] - sum(AMBIGUOUS_F0) / 2))
+    rows.sort(key=lambda r: abs(r["f0"] - sum(band) / 2))
     body = []
     for r in rows:
-        band = AMBIGUOUS_F0[0] <= r["f0"] <= AMBIGUOUS_F0[1]
+        in_band = band[0] <= r["f0"] <= band[1]
         players = "".join(f'<audio controls preload="none" src="{html.escape(f)}"></audio>' for f in r["files"])
-        settings = {"engine": "piper", "voice": r["voice"], "speaker_id": r["speaker_id"], "pitch_semitones": r["pitch"]}
+        settings = {"engine": "piper", "voice": r["voice"], "speaker_id": r["speaker_id"],
+                    "rate": args.rate, "pitch_semitones": r["pitch"]}
         body.append(
             f"<tr><td><b>{html.escape(r['label'])}</b><br><code>{html.escape(json.dumps(settings))}</code></td>"
-            f"<td>{r['f0']:.0f} Hz{' (in band)' if band else ''}</td><td>{players}</td></tr>"
+            f"<td>{r['f0']:.0f} Hz{' (in band)' if in_band else ''}</td><td>{players}</td></tr>"
         )
     page = f"""<!doctype html><meta charset="utf-8"><title>Voice audition</title>
 <style>body{{font:14px system-ui;margin:24px;max-width:1200px}}td{{padding:8px;border-bottom:1px solid #ddd;vertical-align:top}}
 audio{{display:block;margin:2px 0;width:320px}}</style>
 <h1>LIMA voice audition</h1>
 <p>Same three lines in each voice, sorted by closeness of median pitch to the middle of
-{AMBIGUOUS_F0[0]:.0f}-{AMBIGUOUS_F0[1]:.0f} Hz. Pitch is only a rough guide; choose by listening.
-Copy the chosen settings into the LIMA web app (Staff > Robot voice) or data/settings/voice.json.</p>
+{band[0]:.0f}-{band[1]:.0f} Hz, at speed {args.rate:g}. Pitch is only a rough guide; choose by listening.
+Tell a developer the label you like; voice settings are developer-only (data/settings/voice.json or
+src/gigi/core/voice_settings.py defaults).</p>
 <table><tr><th>Voice</th><th>Median pitch</th><th>Samples</th></tr>{''.join(body)}</table>"""
     (OUT_DIR / "index.html").write_text(page, encoding="utf-8")
     print(f"\nOpen {OUT_DIR / 'index.html'} in a browser to listen.")

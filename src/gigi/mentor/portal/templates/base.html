@@ -27,6 +27,9 @@
   .btn.secondary, button.secondary { background:transparent; color:var(--purple-2); border:1px solid var(--purple-2); }
   button.danger { background:var(--urgent); }
   input[type=text], input[type=password], select, textarea { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; width:100%; }
+  textarea { resize: vertical; min-height: 4.5em; line-height: 1.45; }
+  .memory-fields { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .memory-fields textarea { font-size: 1.02em; }
   label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
   .badge { display:inline-block; padding:1px 9px; border-radius:999px; font-size:12px; font-weight:600; color:#fff; background:var(--muted); }
   .badge.urgent { background:var(--urgent); } .badge.followup { background:var(--follow); } .badge.note { background:var(--note); }
@@ -46,7 +49,6 @@
   <nav>
     <a href="{{ url_for('dashboard') }}">Check-ins</a>
     <a href="{{ url_for('students') }}">Students</a>
-    {% if user.role in ('staff','admin') %}<a href="{{ url_for('voice') }}">Robot voice</a>{% endif %}
     {% if user.role == 'admin' %}<a href="{{ url_for('users') }}">Accounts</a><a href="{{ url_for('audit') }}">Audit log</a>{% endif %}
   </nav>
   <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf }}">

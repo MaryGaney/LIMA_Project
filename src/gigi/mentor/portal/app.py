@@ -2,12 +2,16 @@
 LIMA web app (sample): student check-in kiosk + Peer Mentor / staff portal.
 
 Students (no login, /student):
-    start a check-in, choose to talk or type, mute the robot's voice, set its speed,
-    and chat with LIMA by typing.
+    start a check-in, give or update their pronouns, choose to talk or type, mute
+    the robot's voice, and chat with LIMA by typing.
 Peer Mentors and staff (login, /):
     see flagged and unreviewed check-ins, read transcripts, keep the facts worth
     remembering in the student's profile, then delete the transcript; manage
-    profiles; (staff/admin) set the robot voice; (admin) manage accounts and audit log.
+    profiles; (admin) manage accounts and audit log.
+
+The robot's voice (engine, voice, speed, pitch) is a developer setting
+(core/voice_settings.py defaults or data/settings/voice.json on the robot); nobody
+changes it from the web app.
 
 Run on the robot:     gigi lima --host 0.0.0.0     (LAN; put HTTPS in front for real use)
 Run on a laptop:      gigi lima --virtual          (uses the Virtual Robot Console)
@@ -29,7 +33,6 @@ from typing import Any
 from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 
 from gigi.core.config import DATA_DIR
-from gigi.core import voice_settings as vs
 from gigi.mentor import launcher
 from gigi.mentor.content import list_flows, load_config
 from gigi.mentor.store import FLAG_ORDER, MentorStore, ROLES
@@ -227,28 +230,6 @@ def create_app(store: MentorStore | None = None, virtual_console: str | None = N
         return render_template("student.html", s=s, history=st.sessions_for_student(student_id), mentors=mentors)
 
     # ------------------------------------------------------------------
-    # Robot voice (staff/admin)
-    # ------------------------------------------------------------------
-    @app.route("/voice", methods=["GET", "POST"])
-    @login_required("staff", "admin")
-    def voice():
-        if request.method == "POST":
-            new = vs.save_voice_settings({
-                "engine": request.form.get("engine", "auto"),
-                "voice": request.form.get("voice", vs.DEFAULT_VOICE),
-                "speaker_id": request.form.get("speaker_id") or None,
-                "rate": request.form.get("rate", 1.0),
-                "pitch_semitones": request.form.get("pitch_semitones", 0.0),
-            })
-            st.audit(g.user["username"], "set_voice", str(new))
-            flash("Voice settings saved. The robot uses them from its next sentence.", "ok")
-            return redirect(url_for("voice"))
-        current = vs.load_voice_settings()
-        return render_template("voice.html", current=current, voices=vs.installed_piper_voices(),
-                               piper=vs.piper_available(), engines=vs.ENGINES,
-                               rate_range=(vs.RATE_MIN, vs.RATE_MAX), pitch_range=(vs.PITCH_MIN, vs.PITCH_MAX))
-
-    # ------------------------------------------------------------------
     # Accounts and audit (admin)
     # ------------------------------------------------------------------
     @app.route("/users", methods=["GET", "POST"])
@@ -294,12 +275,14 @@ def create_app(store: MentorStore | None = None, virtual_console: str | None = N
                 flash("Please enter your name and pick a check-in.", "error")
                 return render_template("kiosk_start.html", flows=flows), 400
             student = st.find_or_create_student(name, request.form.get("iu_username"))
+            pronouns = request.form.get("pronouns", "").strip()[:30]
+            if pronouns and pronouns != student["pronouns"]:
+                st.update_student(student["id"], pronouns=pronouns)
             prefs = student["prefs"]
             sess = st.create_session(
                 flow, student_id=student["id"],
                 mode=request.form.get("mode") or prefs.get("input_mode", "talk"),
                 muted=bool(request.form.get("muted")),
-                rate=vs.validate({"rate": request.form.get("rate") or prefs.get("speech_rate", 1.0)})["rate"],
             )
             ok, message = launcher.start_checkin(flow, virtual_console=virtual_console)
             if not ok:
@@ -324,14 +307,14 @@ def create_app(store: MentorStore | None = None, virtual_console: str | None = N
     @app.route("/student/s/<token>")
     def kiosk_chat(token):
         s = _kiosk_session(token)
-        return render_template("kiosk_chat.html", s=s, rate_range=(vs.RATE_MIN, vs.RATE_MAX))
+        return render_template("kiosk_chat.html", s=s)
 
     @app.route("/student/api/<token>/messages")
     def kiosk_messages(token):
         s = _kiosk_session(token)
         after = int(request.args.get("after", 0))
         msgs = st.messages(s["id"], after) if _kiosk_visible(s) else []
-        return jsonify({"status": s["status"], "mode": s["mode"], "muted": bool(s["muted"]), "rate": s["rate"],
+        return jsonify({"status": s["status"], "mode": s["mode"], "muted": bool(s["muted"]),
                         "messages": [m for m in msgs if m["speaker"] in ("robot", "student")]})
 
     @app.route("/student/api/<token>/say", methods=["POST"])
@@ -351,8 +334,6 @@ def create_app(store: MentorStore | None = None, virtual_console: str | None = N
             fields["mode"] = data["mode"]
         if "muted" in data:
             fields["muted"] = 1 if data["muted"] else 0
-        if "rate" in data:
-            fields["rate"] = vs.validate({"rate": data["rate"]})["rate"]
         st.update_session(s["id"], **fields)
         return jsonify({"ok": True, **fields})
 

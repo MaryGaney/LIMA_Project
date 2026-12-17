@@ -357,20 +357,7 @@ class TestExpressionSubsystems(unittest.TestCase):
 
 
 class TestInteractionSubsystems(unittest.TestCase):
-    """Tests for pedagogical strategies, safety filtering, activity planner, and web API."""
-
-    def test_strategy_catalog(self):
-        from gigi.interaction.strategies import StrategyCatalog
-
-        catalog = StrategyCatalog()
-        strategies = catalog.get_all_strategies()
-        self.assertIsInstance(strategies, list)
-        self.assertGreater(len(strategies), 0)
-
-        first_strategy = strategies[0]
-        retrieved = catalog.get_strategy_by_id(first_strategy.id)
-        self.assertIsNotNone(retrieved)
-        self.assertEqual(retrieved.id, first_strategy.id)
+    """Tests for the behavior safety filter."""
 
     def test_safety_filter(self):
         from gigi.interaction.safety_filter import check_behavior
@@ -381,40 +368,9 @@ class TestInteractionSubsystems(unittest.TestCase):
         bad_res = check_behavior("I hate you and you are stupid")
         self.assertIsNotNone(bad_res, "Bullying text should return canned response")
 
-    def test_web_app_flask_routes(self):
-        try:
-            from gigi.interaction.web.app import app
-        except ImportError:
-            self.skipTest("flask or flask_cors not installed in local environment")
-
-        import werkzeug
-        if not hasattr(werkzeug, "__version__"):
-            werkzeug.__version__ = "3.0.0"
-
-        app.config["TESTING"] = True
-        client = app.test_client()
-
-        res = client.get("/")
-        self.assertEqual(res.status_code, 200)
-
-        res_api = client.get("/api/strategies")
-        self.assertEqual(res_api.status_code, 200)
-        data = res_api.get_json()
-        self.assertIsInstance(data, list)
-        self.assertGreater(len(data), 0)
-
 
 class TestActivitiesSubsystems(unittest.TestCase):
-    """Tests for scripted lessons, name extraction, and activity discovery."""
-
-    def test_script_discovery(self):
-        from gigi.activities.scripted.script_assets import get_scripts
-
-        scripts = get_scripts()
-        self.assertIsInstance(scripts, dict)
-        self.assertGreater(len(scripts), 0)
-        discovered_names = list(scripts.keys())
-        self.assertTrue(any("lego" in n.lower() or "ferris" in n.lower() or "halloween" in n.lower() for n in discovered_names))
+    """Tests for shared activity helpers."""
 
     def test_name_extraction(self):
         from gigi.activities.common.utils import extract_name

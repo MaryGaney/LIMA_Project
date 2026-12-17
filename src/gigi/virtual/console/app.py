@@ -239,7 +239,7 @@ def create_app(state: Optional[ConsoleState] = None, launch_env: Optional[Dict[s
     # ------------------------------------------------------------------
     @app.route("/api/activities")
     def list_activities():
-        from gigi.core.daemon import scan_activity_plans, scan_custom_interactions, scan_files
+        from gigi.core.daemon import scan_files
 
         demos, scripts, _ = scan_files()
         seen, core = set(), []
@@ -254,10 +254,6 @@ def create_app(state: Optional[ConsoleState] = None, launch_env: Optional[Dict[s
             {
                 "sandbox": [{"target": SANDBOX_TARGET, "label": "Open conversation sandbox (prompt testing)"}],
                 "core": core,
-                "activity_plans": [{"target": p["folder"], "label": p["title"]} for p in scan_activity_plans()],
-                "custom_interactions": [
-                    {"target": c["folder"], "label": c["title"]} for c in scan_custom_interactions()
-                ],
                 "mentor_checkins": _mentor_checkins(),
             }
         )

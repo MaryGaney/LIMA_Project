@@ -20,7 +20,7 @@ This opens http://127.0.0.1:5050. Then:
 5. If the LLM is not running, a yellow **Wizard-of-Oz** box appears whenever the robot needs a generated reply. Type the reply the robot should give.
 6. **Export transcript** downloads the session as JSON.
 
-Options: `gigi virtual --activity math_quest` starts an activity immediately; `--port`, `--no-browser`. Keep `--host` at `127.0.0.1`.
+Options: `gigi virtual --activity mentor_checkin_monthly_checkin` starts an activity immediately; `--port`, `--no-browser`. Keep `--host` at `127.0.0.1`.
 
 ## What is simulated, and how faithfully
 
@@ -40,7 +40,7 @@ Virtual mode never opens I2C, never loads the robot's calibration file, and does
 
 ## Modes and environment variables
 
-`gigi virtual` sets these for each activity it launches. You can also set them yourself to run an activity from a terminal (`$env:GIGI_VIRTUAL="1"; python src/gigi/activities/math_quest/math_quest.py`); without a console, the robot prints its lines and reads replies from the terminal.
+`gigi virtual` sets these for each activity it launches. You can also set them yourself to run an activity from a terminal (`$env:GIGI_VIRTUAL="1"; python src/gigi/activities/mentor/mentor_checkin.py monthly_checkin`); without a console, the robot prints its lines and reads replies from the terminal.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -97,7 +97,6 @@ The switch is made in `src/gigi/core/robot.py` and `src/gigi/interaction/robot_i
 
 - The real face renderer opens its own desktop window in addition to the mirror in the page.
 - LIMA check-ins (the **LIMA check-ins** group) work in the console; start them from the LIMA web app (`gigi lima --virtual`) to test typed input and the staff review flow. See [LIMA_MENTOR.md](LIMA_MENTOR.md).
-- Reading Fluency's word-by-word karaoke and pronunciation scoring depend on streaming audio, so they only partly work with typed input.
 - Make Friends stores no face encoding in virtual mode. Names are kept in memory and mirrored to the Room panel.
 
 ## Tests

@@ -6,8 +6,6 @@ import os
 import random
 import time
 
-from gigi.core.voice_settings import load_voice_settings, save_voice_settings
-
 
 class NullInteractionLogger:
     """
@@ -106,10 +104,6 @@ class GigiRobotIO:
         self.robot.listen_backchannel(show_camera_feed=False)
         texts = self.robot.hearing.texts
         return texts[-1] if texts else ""
-
-    def set_rate(self, rate: float) -> None:
-        if abs(load_voice_settings()["rate"] - rate) > 0.009:
-            save_voice_settings({"rate": rate})
 
     def restore(self) -> None:
         """Put the robot's default speaking rate and face back and remove cached audio of this session."""

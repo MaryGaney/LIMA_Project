@@ -290,10 +290,12 @@ else:
 # LIMA voice settings can switch the engine to Piper (see gigi/core/voice_settings.py)
 from gigi.core.config import DATA_DIR
 from gigi.core.voice_settings import (
-    load_voice_settings, resolve_engine, piper_model_path, voice_tag, SETTINGS_PATH,
+    load_voice_settings, resolve_engine, piper_model_path, effective_voice, voice_tag, SETTINGS_PATH,
 )
+import importlib.util as _importlib_util
 LEGACY_TTS_MODEL = TTS_MODEL
-TTS_MODEL = resolve_engine(load_voice_settings(), LEGACY_TTS_MODEL)
+TTS_MODEL = resolve_engine(load_voice_settings(), LEGACY_TTS_MODEL,
+                           silero_available=_importlib_util.find_spec("torch") is not None)
 SPEECH_CACHE_DIR = DATA_DIR / "speech_cache"
 
 if TTS_MODEL == "piper":
@@ -378,6 +380,11 @@ class Speech:
         Reconfiguration and recording-index writes should be coordinated by
         the caller when using one instance from multiple threads.
     """
+
+    # Optional text -> spoken-text function (LIMA's pronunciation respellings such as
+    # "hobbies" -> "hobbeez"). Applied only to the audio, so captions, the virtual console
+    # and transcripts keep the real spelling.
+    pronounce = None
 
     # --- Initialization and device setup -------------------------------------
 
@@ -725,10 +732,11 @@ class Speech:
             return None
 
     def _load_piper(self) -> None:
-        model_path = piper_model_path(self.voice_settings["voice"])
+        voice = effective_voice(self.voice_settings)
+        model_path = piper_model_path(voice)
         print(f"Loading Piper voice {model_path.name} ...")
         self.model = PiperVoice.load(str(model_path))
-        self._piper_voice_name = self.voice_settings["voice"]
+        self._piper_voice_name = voice
 
     def refresh_voice_settings(self) -> None:
         """Re-read voice settings if the file changed; switch cache namespace if needed."""
@@ -866,6 +874,12 @@ class Speech:
             speaker rate before writing.
         """
         print("Generating speech ... ", text)
+        written = text  # the recordings index keeps the real spelling (cache lookups use it)
+        if callable(self.pronounce) and text:
+            try:
+                text = self.pronounce(text)
+            except Exception as e:  # a bad respelling must never stop the robot talking
+                print(f"[Speech] Pronunciation rules failed: {e}")
 
         if len(self.languages) == 1:
             if TTS_MODEL == "piper":
@@ -915,8 +929,8 @@ class Speech:
         if self.keep_record:
             audio_file = self.activity_speech_path + generate_random_filename(extension="wav")
             self.recorded_audio[self.cache_key] = {
-                k: v for k, v in self.recorded_audio[self.cache_key].items() if v != text}
-            self.recorded_audio[self.cache_key][audio_file] = text
+                k: v for k, v in self.recorded_audio[self.cache_key].items() if v != written}
+            self.recorded_audio[self.cache_key][audio_file] = written
             self.save_recorded_audio()
         else:
             audio_file = "../temp/output.wav"
