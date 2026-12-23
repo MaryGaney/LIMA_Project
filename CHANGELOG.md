@@ -4,6 +4,12 @@ Record every change under **Unreleased**: what changed, why, files touched, how 
 
 ## Unreleased
 
+### Merged: GitHub `main` into `lima-bluetooth-merge` (2026-12-22)
+
+- Brought in Chelsey's wording edits to `Assets/mentor/mentor_config.json`: the disclosure now ends "next time we meet", the Buses answer says campus buses are free and IU Mobile shows live bus locations, and the LLC community answer says "smaller get-togethers".
+- Kept the current `src/gigi/mentor/checkin.py` and `src/gigi/mentor/robot_io.py`. The earlier GitHub web merge (`1c621e7`) had switched both back to older versions. That removed natural profile mentions, `if_returning` steps, and the speech-only "hobbies" pronunciation, and it brought back the code that reset the voice speed.
+- Validation: unit tests (165 passed). The merge was not tested on the robot.
+
 ### Changed: README and project policies describe LIMA as a fork of Gigi (2026-12-16)
 
 **Why:** the README still described Gigi (children's activities, outdated paths and test counts, the upstream clone URL), and the contributing, conduct, and security files pointed to the upstream maintainers' contact.
