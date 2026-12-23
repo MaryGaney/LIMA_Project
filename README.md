@@ -10,7 +10,7 @@
   <a href="https://photos.app.goo.gl/LfP2pTgbHx5v3t8e9"><img src="docs/images/lima_demo_thumbnail.png" alt="LIMA, a purple robot with an aqua-on-navy face. Click to watch the demo video." width="320"></a>
   <br>
   <a href="https://photos.app.goo.gl/LfP2pTgbHx5v3t8e9"><b>▶ Watch the LIMA demo video</b></a> (12 minutes, Google Photos)<br>
-  <a href="https://www.instagram.com/reel/DhNxgaXhJxQ/?utm_source=ig_web_copy_link&jplx=NTc4MTIwNjQ2YQ=="><b>▶ Featured on the Luddy School's Instagram page</b></a>
+  <a href="https://www.instagram.com/reel/DhNxgaXhJxQ/?utm_source=ig_web_copy_link&jplx=NTc4MTIwNjQ2YQ=="><b>▶ Featured on the Luddy School's Instagram page</b></a><br>
   A check-in by voice with the foot pedal, the safety triage, and the Peer Mentor and staff review page.
 </p>
 
